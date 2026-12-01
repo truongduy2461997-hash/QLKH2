@@ -120,7 +120,7 @@ function parseK(w){
   const date=dateISO(a[hi-1]?.[5]);if(!date)throw Error('Không nhận diện ngày báo cáo '+side);if(out.date&&out.date!==date)throw Error('Ngày CN/DN không khớp');out.date=date;
   const h=a[hi], sub=a[hi+1], groups=[];for(let i=10;i<h.length;i++)if(norm(sub[i])==='ke hoach'&&norm(sub[i+8])==='diem')groups.push({i,name:String(h[i]||'Chỉ tiêu '+(i+1))});
   const matched=a.slice(hi+2).filter(r=>idnorm(r[5])===idnorm(st.emp));if(!matched.length)throw Error('Không tìm thấy mã NV trong '+side);
-  const candidates=matched.map(r=>({r,items:groups.filter(g=>num(r[g.i+4])!==null||num(r[g.i+8])!==null).map(g=>({key:side+':'+g.i,name:g.name,plan:num(r[g.i]),actual:num(r[g.i+4]),pct:num(r[g.i+5]),weight:num(r[g.i+6]),cap:num(r[g.i+7]),point:num(r[g.i+8])}))})).filter(x=>x.items.length);
+  const candidates=matched.map(r=>({r,items:groups.filter(g=>num(r[g.i+4])!==null||num(r[g.i+8])!==null).map(g=>({key:side+':'+g.i,name:g.name,plan:num(r[g.i]),actual:num(r[g.i+4]),actualBefore:norm(sub[g.i+1])==='thuc hien - truoc khi tinh ban giao'?num(r[g.i+1]):null,pct:num(r[g.i+5]),weight:num(r[g.i+6]),cap:num(r[g.i+7]),point:num(r[g.i+8])}))})).filter(x=>x.items.length);
   if(!candidates.length)throw Error('Không có dòng chỉ tiêu chi tiết '+side);
   candidates.sort((a,b)=>b.items.length-a.items.length);const best=candidates[0];if(candidates.some(x=>JSON.stringify(x.items)!==JSON.stringify(best.items)))out.warnings.push(side+': nhiều dòng chi tiết khác nhau; đang lấy dòng đầy đủ nhất, cần kiểm tra.');
   const ti=h.findIndex(x=>norm(x)==='tong diem'), wi=h.findIndex(x=>norm(x).includes(side==='CN'?'ty le kpi ca nhan':'ty le kpi doanh nghiep'));
@@ -333,12 +333,20 @@ function updateDepositRecord(report){
  if(!rec.latest||report.date>=rec.latest.date)rec.latest={date:report.date,ckh:d.ckh,casa:d.casa};
  st.depositRecord=rec;
 }
+function depositBefore(k){
+ const items=k?.parts?.CN?.items||[];
+ const get=name=>num(items.find(g=>norm(g.name)===name)?.actualBefore);
+ const casa=get('so du binh quan casa'),total=get('so du binh quan huy dong');
+ const direct=get('so du binh quan huy dong ckh');
+ // Huy động KPI includes CASA; derive CKH only when both figures exist.
+ const ckh=direct!==null?direct:total!==null&&casa!==null&&total>=casa?total-casa:null;
+ return {ckh:ckh!==null&&ckh>=0?ckh:null,casa:casa!==null&&casa>=0?casa:null};
+}
 function renderDepositNote(){
- const rec=st.depositRecord||{},latest=rec.latest,peaks=rec.peaks||{},k=st.kpi;
+ const rec=st.depositRecord||{},peaks=rec.peaks||{},k=st.kpi,current=depositBefore(k);
  const val=x=>num(x)===null?'—':f(x/1e9,3);
- const rows=[['CKH CN',peaks.ckh,latest?.ckh],['CASA CN',peaks.casa,latest?.casa]];
- const raw=(side)=>num(k?.parts?.[side]?.items.find(g=>norm(g.name)==='so du binh quan casa')?.actual);
- $('depositNote').innerHTML='<strong>THEO DÕI ĐỈNH HUY ĐỘNG BÌNH QUÂN</strong><table><thead><tr><th>Chỉ tiêu</th><th>Đỉnh lưu (tỷ)</th><th>BQ sau bàn giao (tỷ)</th></tr></thead><tbody>'+rows.map(([label,p,c])=>'<tr><td>'+esc(label)+'</td><td title="'+esc(p?(p.kind+' · kỳ '+p.sourceDate):'Chưa có dữ liệu')+'"><strong>'+esc(val(p?.amount))+'</strong></td><td>'+esc(val(c))+'</td></tr>').join('')+'</tbody></table><p class="muted">'+(latest?'Kỳ báo cáo lương '+esc(latest.date)+'. Đỉnh chỉ cập nhật khi cao hơn; gồm đỉnh suy ra từ số tăng net sau bàn giao.':'Nạp lại báo cáo lương có số dư sau bàn giao để ghi nhận đỉnh ban đầu.')+'</p><p class="muted">KPI '+esc(k?.date||'—')+': CASA trên sheet CN '+esc(val(raw('CN')))+' tỷ · CASA trên sheet DN '+esc(val(raw('DN')))+' tỷ. Không dùng số KPI này thay thế số dư sau bàn giao khi chưa đối chiếu.</p>';
+ const rows=[['CKH CN',peaks.ckh,current.ckh],['CASA CN',peaks.casa,current.casa]];
+ $('depositNote').innerHTML='<strong>THEO DÕI ĐỈNH HUY ĐỘNG BÌNH QUÂN</strong><table><thead><tr><th>Chỉ tiêu</th><th>Đỉnh cũ (tỷ)</th><th>Hiện tại (tỷ)</th><th>Chênh lệch (tỷ)</th></tr></thead><tbody>'+rows.map(([label,p,c])=>{const old=num(p?.amount),delta=old===null||c===null?null:c-old;return '<tr><td>'+esc(label)+'</td><td title="'+esc(p?(p.kind+' · kỳ '+p.sourceDate):'Chưa có dữ liệu')+'"><strong>'+esc(val(old))+'</strong></td><td><strong>'+esc(val(c))+'</strong></td><td class="'+(delta===null?'':delta<0?'quote-down':delta>0?'quote-up':'')+'">'+esc(delta===null?'—':(delta>0?'+':'')+val(delta))+'</td></tr>'}).join('')+'</tbody></table><p class="muted">KPI '+esc(k?.date||'—')+' · Thực hiện trước khi tính bàn giao (CN). '+(current.ckh===null||current.casa===null?'Nạp lại file KPI nếu thiếu số trước bàn giao. ':'')+'Đỉnh cũ giữ theo báo cáo lương; chênh lệch chỉ để tham chiếu, chưa tự cập nhật đỉnh từ KPI khác phạm vi.</p>';
 }
 function render(){
  renderDepositNote();
