@@ -83,7 +83,7 @@ button.secondary{background:#edf3fa;color:#075b9a}
 <section class="panel hero"><h1>💰 KPI & LƯƠNG KHOÁN</h1><p>QLKH2 · Chuyên viên khách hàng · 6117/2026</p><small>Excel xử lý tại trình duyệt; số liệu KPI cá nhân và nhật ký đồng bộ qua Firebase đã xác thực.</small></section>
 <section class="panel source-panel"><h2>01 · Nguồn dữ liệu</h2><details class="source-upload" open><summary>Nhập báo cáo Excel</summary><div class="grid">
 <label>Mã nhân viên<input id="emp" inputmode="numeric" maxlength="6" placeholder="Nhập mã 6 số"></label>
-<label>Tiến độ thực hiện KPIs (.xlsx)<input id="kfile" type="file" accept=".xlsx,.xls"></label>
+<label>KPI tổng hợp / Chi tiết theo NV (.xlsx)<input id="kfile" type="file" accept=".xlsx,.xls"></label>
 <label>BC lương kinh doanh (tùy chọn)<input id="sfile" type="file" accept=".xlsx,.xls"></label>
 </div></details><p id="msg" role="status" aria-live="polite"></p><p id="source" class="muted"></p><div class="row" style="margin:8px 0"><span id="kpiCloudStatus" role="status" aria-live="polite" class="muted">Đang kiểm tra đồng bộ…</span><button id="kpiCloudNow" class="secondary" type="button">↻ Đồng bộ</button></div><p id="kpiCloudBytes" class="muted" style="font-size:11px;margin:3px 0"></p><div id="kpiCloudConflict" class="warn" hidden><p>Hai thiết bị có dữ liệu khác nhau. Chọn bản muốn giữ; bản tại máy được sao lưu trước khi thay thế.</p><div class="row"><button id="kpiUseRemote" type="button">Dùng bản Firebase</button><button id="kpiUseLocal" type="button" class="secondary">Giữ bản máy này</button></div></div><div class="row"><button id="clear" class="secondary">Xóa dữ liệu tại máy</button><button id="export">Xuất Excel kết quả</button></div></section>
 <div class="nav" id="nav"><button data-view="overview" class="active">Tổng quan</button><button data-view="changes">Biến động</button><button data-view="simulation">Giả lập</button></div>
@@ -113,6 +113,33 @@ const cell=(r,c)=>r[col(c)];
 const rows=(w,s)=>XLSX.utils.sheet_to_json(w.Sheets[s],{header:1,raw:true,defval:null,blankrows:true});
 function identify(a){return a.findIndex(r=>norm(r[5])==='ma nv')}
 function parseK(w){
+ const detail=w.SheetNames.find(name=>idnorm(name)===idnorm(st.emp));
+ if(detail){const a=rows(w,detail);if(a.some(r=>norm(r[1]).includes('chi tiet theo nv')))return parseKDetail(a);}
+ return parseKSummary(w);
+}
+function parseKDetail(a){
+ if(idnorm(a[2]?.[2])!==idnorm(st.emp))throw Error('Mã NV trong sheet chi tiết không khớp.');
+ const date=dateISO(a[6]?.[2]);if(!date)throw Error('Thiếu ngày báo cáo chi tiết.');
+ const out={date,parts:{},warnings:[],reported:[],format:'detail'};
+ for(const [side,label,summary] of [['CN','mang ca nhan','tong diem ca nhan'],['DN','mang doanh nghiep','tong diem doanh nghiep']]){
+  const hi=a.findIndex(r=>norm(r[1])===label),si=a.findIndex(r=>norm(r[2])===summary);
+  if(hi<0||si<=hi)throw Error('Thiếu bảng chi tiết '+side);
+  const head=a.findIndex((r,i)=>i>hi&&i<si&&norm(r[3])==='kpi'&&norm(r[6])==='ke hoach thang'&&norm(r[14])==='diem thuc hien');
+  if(head<0)throw Error('Không nhận diện tiêu đề chi tiết '+side);
+  const percent=x=>num(x)===null?null:n(x)*100;
+  const items=a.slice(head+1,si).filter(r=>r[3]&&num(r[14])!==null).map(r=>({key:side+':detail:'+norm(r[3]),name:String(r[3]),plan:num(r[6]),actualBefore:num(r[7]),actual:num(r[10]),pct:percent(r[11]),cap:percent(r[12]),weight:percent(r[13]),point:num(r[14])}));
+  const sr=a.find(r=>norm(r[2])===(side==='CN'?'mang ca nhan':'mang dn')),weight=num(sr?.[3]),weighted=num(sr?.[4]);
+  if(weight===null||weighted===null||!items.length)throw Error('Thiếu tỷ trọng hoặc điểm '+side);
+  const sum=items.reduce((x,g)=>x+n(g.point),0),score=weight>0?weighted*100/weight:sum;
+  if(Math.abs(score-sum)>.01)out.warnings.push(side+': điểm tổng hợp khác tổng dòng chi tiết; giữ điểm công bố, không suy diễn số liệu còn thiếu.');
+  out.parts[side]={items,score,weight,reportedWeighted:weighted};
+ }
+ const total=a.find(r=>norm(r[2]).startsWith('tong diem kpi'));
+ if(num(total?.[4])!==null)out.reported=[num(total[4])];
+ if(Math.abs(out.parts.CN.weight+out.parts.DN.weight-100)>.01)out.warnings.push('Tổng tỷ trọng khác 100%.');
+ return out;
+}
+function parseKSummary(w){
  let out={date:'',parts:{},warnings:[],reported:[]};
  for(const side of ['CN','DN']){
   const name=w.SheetNames.find(s=>norm(s)===side.toLowerCase());if(!name)throw Error('Thiếu sheet '+side);
@@ -135,16 +162,16 @@ function parseK(w){
 const fields=[
  ['q','Quy mô quy đổi CN (tỷ)','AG',1e9],['netHD','Tăng net CKH CN (tỷ)','AV',1e9],['netCA','Tăng net CASA CN (tỷ)','BA',1e9],
  ['fee','Thu ngoài lãi đủ điều kiện CN (triệu)','BG',1e6],['classic','Thẻ Classic/Gold CN','BO',1],['platinum','Thẻ Platinum… CN','BQ',1],['infinite','Thẻ Infinite CN','BS',1],
- ['bh','Thu nhập BH CN (triệu)','BN',1e6],['pay','Thu nhập Pay CN (triệu)','BW',1e6],['wealth','Thu nhập QLTS CN (triệu)','BZ',1e6],['dn','Thu nhập DN gồm thẻ (triệu)','CA',1e6],['dnCards','Thu nhập thẻ DN (triệu)',null,1],
+ ['bh','Thu nhập BH CN (triệu)','BN',1e6],['pay','Thu nhập Pay CN (triệu)','BW',1e6],['wealth','Thu nhập QLTS CN (triệu)','BZ',1e6],['dn','Thu nhập DN đã điều chỉnh, không thẻ/BH (triệu)','CA',1e6],['dnCards','Thu nhập thẻ DN (triệu)',null,1],
  ['base','Thu nhập BQ 6T loại trừ thẻ/BH (triệu)','CG',1e6],['factor','Hệ số KPI (1 = 100%)','CD',100]
 ];
 function parseSalary(w){
  const name=w.SheetNames.find(s=>/^13\.1/.test(s))||w.SheetNames.find(s=>norm(s).includes('cv khcn')&&!norm(s).includes('lai'));if(!name)throw Error('Không tìm thấy sheet lương CVKHCN');
  const a=rows(w,name),hi=identify(a),r=a.slice(hi+2).find(r=>idnorm(r[5])===idnorm(st.emp)&&num(cell(r,'AG'))!==null);if(hi<0||!r)throw Error('Báo cáo lương không có dữ liệu mã NV');
  const date=dateISO(a[hi-1]?.[2]);if(!date)throw Error('Không đọc được kỳ lương');const values={};fields.forEach(([k,l,c,div])=>{const v=c?num(cell(r,c)):null;values[k]=v===null?'':v/div});
- const dnSheet=w.SheetNames.find(s=>/^13\.3/.test(s));if(dnSheet){const d=rows(w,dnSheet),rr=d.find(r=>idnorm(r[5])===idnorm(st.emp)&&num(cell(r,'AM'))!==null);if(rr)values.dnCards=n(cell(rr,'AM'))/1e6}
+ values.dnCards=0; // CA excludes DN cards/BH.
  const dep={ckh:num(cell(r,'AB')),casa:num(cell(r,'AF')),netCkh:num(cell(r,'AV')),netCasa:num(cell(r,'BA'))};
- return {date,values,reported:num(cell(r,'CL'))===null?null:n(cell(r,'CL'))/1e6,source:name,dep};
+ return {date,values,reported:num(cell(r,'CL'))===null?null:n(cell(r,'CL'))/1e6,source:name,dep,official:{core:num(cell(r,'CE')),extra:num(cell(r,'CF')),dn:num(cell(r,'CA')),floor:num(cell(r,'CH')),cap:num(cell(r,'CI')),scale:num(cell(r,'AH')),netHD:num(cell(r,'AW')),netCA:num(cell(r,'BB')),fee:num(cell(r,'BH')),card:num(cell(r,'BU')),factor:num(cell(r,'CD')),raw:num(cell(r,'CB'))}};
 }
 const kinds={cvCN:'Cho vay CN',hdCN:'Huy động CKH CN',caCN:'CASA CN',cvDN:'Cho vay DN',hdDN:'Huy động CKH DN',caDN:'CASA DN',feeCN:'Thu phí CN',feeDN:'Thu phí DN',cardClassic:'Thẻ Classic/Gold CN',cardPlatinum:'Thẻ Platinum… CN',cardInfinite:'Thẻ Infinite CN',payCN:'Sacombank Pay CN'};
 const statusNames={planned:'Dự kiến',done:'Chưa ghi nhận',posted:'Đã ghi nhận',cancel:'Hủy'};
@@ -181,7 +208,7 @@ function changes(side,items,d){
 }
 function predict(d=delta()){
  if(!st.kpi)return null;const cn=changes('CN',st.kpi.parts.CN.items,d),dn=changes('DN',st.kpi.parts.DN.items,d);
- const sum=a=>a.reduce((s,g)=>s+n(g.nextPoint),0),w=cfg.dnWeight===''?st.kpi.parts.DN.weight:clamp(n(cfg.dnWeight),0,100),a=sum(cn),b=sum(dn);
+ const sum=(side,a)=>st.kpi.parts[side].score+a.reduce((s,g)=>s+n(g.nextPoint)-n(g.point),0),w=cfg.dnWeight===''?st.kpi.parts.DN.weight:clamp(n(cfg.dnWeight),0,100),a=sum('CN',cn),b=sum('DN',dn);
  return {cn,dn,a,b,w,k:a*(100-w)/100+b*w/100,base:st.kpi.parts.CN.score*(100-w)/100+st.kpi.parts.DN.score*w/100};
 }
 function salaryInputs(){
@@ -219,7 +246,7 @@ function sal(d=delta()){
  const scale=q<60?11:Math.min(20,11+(Math.floor(round6((q-60)/5))+1)*.15);
  const h=step(n(v.netHD)+n(d.hdCN)/1000,.25,.25,20),c=step(n(v.netCA)+n(d.caCN)/1000,.05,.1,20);
  const fee=(n(v.fee)+n(d.feeCNQ))*.04,card=(n(v.classic)+n(d.cardClassicQ))*.3+(n(v.platinum)+n(d.cardPlatinumQ))*.6+(n(v.infinite)+n(d.cardInfiniteQ)),pay=n(v.pay)+n(d.payCNQ)*.05;
- const factor=n(v.factor),base=n(v.base),floor=Math.max(11,base*.85),cap=num(v.base)===null?Infinity:Math.max(20,base*1.5),core=(scale+h+c+fee+pay+n(v.wealth)+n(v.dn)-n(v.dnCards))*factor,extra=(card+n(v.bh)+n(v.dnCards))*factor;
+ const factor=n(v.factor),base=n(v.base),o=st.salary?.official,same=st.salary&&st.kpi&&month(st.salary.date)===month(st.kpi.date),manual=Object.values(st.manualSalary||{}).some(Boolean),floor=same&&!st.manualSalary?.base&&num(o?.floor)!==null?o.floor/1e6:Math.max(11,base*.85),cap=same&&!st.manualSalary?.base&&num(o?.cap)!==null?o.cap/1e6:num(v.base)===null?Infinity:Math.max(20,base*1.5);let core=(scale+h+c+fee+pay+n(v.wealth))*factor+n(v.dn),extra=(card+n(v.bh))*factor+n(v.dnCards);if(same&&!manual&&[o?.core,o?.extra,o?.dn,o?.factor].every(x=>num(x)!==null)){core=(o.core/1e6)*factor+o.dn/1e6+((n(d.feeCNQ))*.04+(n(d.payCNQ))*.05)*factor+(scale-(n(v.q)<60?11:Math.min(20,11+(Math.floor(round6((n(v.q)-60)/5))+1)*.15))+h-step(n(v.netHD),.25,.25,20)+c-step(n(v.netCA),.05,.1,20))*factor;extra=o.extra/1e6*factor+(n(d.cardClassicQ)*.3+n(d.cardPlatinumQ)*.6+n(d.cardInfiniteQ))*factor;}
  const total=Math.max(floor,Math.min(core,cap))+extra;
  return {total,core,extra,scale,h,c,fee,card,pay,floor,cap,q,missing:[],notes,estimated:notes.length>0};
 }
@@ -237,14 +264,14 @@ function table(id,headers,data){$(id).innerHTML='<thead><tr>'+headers.map(x=>'<t
 function metric(label,value,note=''){const cls=quoteClass(String(value).replace(/\s*(?:tr|điểm)$/,''),String(value).endsWith('%')?'percent':String(value).endsWith('điểm')?'delta':'number');return '<div class="metric"><small>'+esc(label)+'</small><b class="'+cls+'">'+esc(value)+'</b><small>'+esc(note)+'</small></div>'}
 function reportStamp(k,name=''){
  const m=String(name).match(/(20\d{6})[_-](\d{4})(?!\d)/);
- return m?m[1]+m[2]:String(k.date||'').replace(/-/g,'')+'0000';
+ return String(k.date||'').replace(/-/g,'')+'|'+(m?m[1]+m[2]:'000000000000');
 }
 function reportData(k){return JSON.stringify({date:k.date,parts:k.parts})}
 function reportEntry(k,name='',loaded=''){return {k,name,loaded,stamp:reportStamp(k,name)}}
 function compareEntries(){
  let list=[];
  for(const h of st.history||[]){try{const k=JSON.parse(h.signature);if(k.parts?.CN&&k.parts?.DN)list.push(reportEntry(k,h.name||'',h.loaded||''))}catch(e){}}
- list.push(...(st.compareReports||[]).filter(x=>x.k?.parts?.CN&&x.k?.parts?.DN));
+ list.push(...(st.compareReports||[]).filter(x=>x.k?.parts?.CN&&x.k?.parts?.DN).map(x=>reportEntry(x.k,x.name||'',x.loaded||'')));
  if(st.kpi&&!list.some(x=>reportData(x.k)===reportData(st.kpi)))list.push(reportEntry(st.kpi,st.kpiName||''));
  // Preserve identical snapshots with different explicit export timestamps; collapse legacy copies.
  const unique=new Map();
@@ -255,7 +282,7 @@ function compareEntries(){
 function recordReport(k,name,previousOnly=false){
  const entry=reportEntry(k,name,new Date().toISOString());
  const current=st.kpi?reportEntry(st.kpi,st.kpiName||'') :null;
- if(previousOnly&&(!current||entry.stamp>current.stamp&&current.name))throw Error('File đối chiếu phải không mới hơn file Tổng quan.');
+ if(previousOnly&&(!current||k.date>current.k.date||entry.stamp>current.stamp&&current.name))throw Error('File đối chiếu phải không mới hơn file Tổng quan.');
  let all=compareEntries();
  if(!all.some(x=>x.stamp===entry.stamp&&reportData(x.k)===reportData(k)))all.push(entry);
  st.compareReports=all.sort((a,b)=>a.stamp.localeCompare(b.stamp)).slice(-12);
@@ -382,7 +409,7 @@ function target(p,s){
 }
 function buildInputs(){ $('salaryinputs').innerHTML=fields.map(([k,l])=>'<label>'+esc(l)+'<input type="number" step="any" data-salary="'+k+'" value="'+esc(st.inputs?.[k]??'')+'"></label>').join('') }
 function showMessage(t){$('msg').textContent=t}
-async function upload(e,type){const file=e.target.files[0];if(!file)return;try{if(!/^\d{6}$/.test(st.emp))throw Error('Nhập mã NV 6 số trước khi nạp file.');if(!window.XLSX)throw Error('Không tải được thư viện Excel. Kiểm tra kết nối.');const w=XLSX.read(await file.arrayBuffer(),{type:'array'});if(type==='kpi'){const k=parseK(w),signature=JSON.stringify(k);const latest=recordReport(k,file.name);const p=predict();if(!st.history.some(h=>h.signature===signature)){st.history.push({date:k.date,loaded:new Date().toLocaleString('vi-VN'),name:file.name,cn:k.parts.CN.score,dn:k.parts.DN.score,k:k.parts.CN.score*k.parts.CN.weight/100+k.parts.DN.score*k.parts.DN.weight/100,signature});st.history=st.history.slice(-60)}if(latest&&(!$('txdate').value||month($('txdate').value)!==month(k.date)))$('txdate').value=k.date;showMessage(latest?'Đã cập nhật KPI mới nhất. Xem tab Biến động để đối chiếu.':'Đã lưu báo cáo cũ để đối chiếu; Tổng quan không thay đổi.')}else{const s=parseSalary(w);updateDepositRecord(s);st.salary=s;st.inputs={...s.values};st.manualSalary={};buildInputs();showMessage('Đã đọc báo cáo lương kỳ '+s.date+'. Đối chiếu kỳ KPI và các ô còn thiếu.')}save();render()}catch(err){showMessage('Lỗi: '+err.message)}finally{e.target.value=''}}
+async function upload(e,type){const file=e.target.files[0];if(!file)return;try{if(!/^\d{6}$/.test(st.emp))throw Error('Nhập mã NV 6 số trước khi nạp file.');if(!window.XLSX)throw Error('Không tải được thư viện Excel. Kiểm tra kết nối.');const w=XLSX.read(await file.arrayBuffer(),{type:'array'});if(type==='kpi'){const k=parseK(w),signature=JSON.stringify(k);const latest=recordReport(k,file.name);const p=predict();if(!st.history.some(h=>h.signature===signature)){st.history.push({date:k.date,loaded:new Date().toLocaleString('vi-VN'),name:file.name,cn:k.parts.CN.score,dn:k.parts.DN.score,k:k.parts.CN.score*k.parts.CN.weight/100+k.parts.DN.score*k.parts.DN.weight/100,signature});st.history=st.history.slice(-60)}if(latest&&(!$('txdate').value||month($('txdate').value)!==month(k.date)))$('txdate').value=k.date;showMessage(latest?'Đã cập nhật KPI mới nhất. Xem tab Biến động để đối chiếu.':'Đã lưu báo cáo cũ để đối chiếu; Tổng quan không thay đổi.')}else{const s=parseSalary(w);st.salaryHistory=[...(st.salaryHistory||[]).filter(x=>x.date!==s.date),s].sort((a,b)=>a.date.localeCompare(b.date)).slice(-12);if(!st.salary||s.date>=st.salary.date){updateDepositRecord(s);st.salary=s;st.inputs={...s.values};st.manualSalary={};buildInputs();showMessage('Đã đọc báo cáo lương kỳ '+s.date+'. Đối chiếu kỳ KPI và các ô còn thiếu.')}else{showMessage('Đã lưu lương lịch sử kỳ '+s.date+'; không ghi đè kỳ mới.')}}save();render()}catch(err){showMessage('Lỗi: '+err.message)}finally{e.target.value=''}}
 $('emp').value=st.emp||'';$('emp').addEventListener('change',()=>{const v=$('emp').value.trim();if(!/^\d{6}$/.test(v)){showMessage('Mã NV phải gồm 6 chữ số.');$('emp').value=st.emp;return}if(st.emp&&st.emp!==v){showMessage('Module khóa theo mã đã chọn; xóa dữ liệu tại máy trước khi đổi mã.');$('emp').value=st.emp;return}st.emp=v;save();render()});
 $('previousFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(!st.kpi)throw Error('Nạp file hiện tại trước.');const k=parseK(XLSX.read(await file.arrayBuffer(),{type:'array'}));recordReport(k,file.name,true);save();render();showMessage('Đã thêm file đối chiếu cũ.')}catch(err){showMessage('Lỗi: '+err.message)}finally{e.target.value=''}};
 $('kfile').onchange=e=>upload(e,'kpi');$('sfile').onchange=e=>upload(e,'salary');
