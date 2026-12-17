@@ -1443,7 +1443,12 @@ function overdueTrackerStore(){
   perf.overdueCache=normalizeOverdueTracker(storageGet(OVERDUE_KEY,{}));
   return perf.overdueCache;
 }
-function overdueTrackerKey(r,kind){const contract=String(r&&r.contract||'').trim(),ma=String(r&&r.maKH||'').trim(),name=norm(r&&r.name||'')||'khong_ten';return ['overdue',contract?('hd:'+contract):'khong_hd','kh:'+(ma||name),kind==='interest'?'lai':'goc'].join('|')}
+function overdueContractKey(r,kind){const contract=String(r&&r.contract||'').trim(),ma=String(r&&r.maKH||'').trim(),name=norm(r&&r.name||'')||'khong_ten';return ['overdue',contract?('hd:'+contract):'khong_hd','kh:'+(ma||name),kind==='interest'?'lai':'goc'].join('|')}
+
+function overdueTrackerKey(r,kind){
+  const scope=overdueContractKey(r,kind),period=dkey(loanScheduledDate(r,kind));
+  return period?scope+'|'+period:scope;
+}
 
 /* Nghĩa vụ gốc/lãi theo từng HĐ + ngày đến hạn; không phụ thuộc kỳ tiếp theo ở file LN80.
  * Lưu cùng overdueTrackerStore để đồng bộ bằng overdueTrackerJSON Firebase hiện hữu.
@@ -1477,16 +1482,14 @@ function captureScheduledDueLedger(loans,cloudDirty=false){
       if(ordinal===null||ordinal>threshold||amount<=0)return;
       const key=trackedScheduledKey(r,kind,due);
       const prior=next[key];
-      if(prior||isLoanPaid(key,r)||isOverdueTrackerPaidKey(key))return;
-      const oldOverdue=next[overdueTrackerKey(r,kind)];
-      const reportedNext=oldOverdue?dateOrdinal(oldOverdue.nextScheduledDate):null;
-      const recordedAsPaid=!!(oldOverdue&&['paid','paid_waiting_clear'].includes(oldOverdue.status)
-        &&ordinal<=dateOrdinal(todayDate())&&(reportedNext===null||ordinal<reportedNext));
+      if(isLoanPaid(key,r))return;
+      // Một số bản cũ tự gắn paid từ sổ quá hạn, không có lần tick của kỳ này.
+      if(prior&&!(prior.status==='paid'&&!prior.paidAt))return;
       next[key]={key,source:'scheduled_due',kind,kindLabel:kind==='principal'?'Gốc':'Lãi',
         maKH:r.maKH||'',name:r.name||'',contract:r.contract||'',cbtd:r.cbtd||'',
         loanType:r.loanType||'',amount,
         firstDueDate:due,nextScheduledDate:due,firstSeenDate:today,lastSeenDate:today,
-        baseAsOfDate:today,baseDays:null,present:true,status:recordedAsPaid?'paid':'open',workflowStatus:'unreported',updatedAt:now};
+        baseAsOfDate:today,baseDays:null,present:true,status:'open',workflowStatus:'unreported',updatedAt:now};
       added++;
     });
   });
@@ -1525,26 +1528,19 @@ function overdueEntryForLoan(r,kind){return overdueTrackerStore()[overdueTracker
 
 function linkedLoanPaidKeys(keys){
   const selected=new Set(String(keys||'').split('||').filter(Boolean));
-  const ledger=overdueTrackerStore(),nowOrdinal=dateOrdinal(todayDate()),groups=new Set();
+  const ledger=overdueTrackerStore();
   selected.forEach(key=>{
     const e=ledger[key];
-    if(e&&e.contract&&e.kind)groups.add([String(e.contract).trim(),String(e.maKH||'').trim(),e.kind].join('|'));
-    (state.loans||[]).forEach(r=>{
-      if(!r.contract)return;
-      const groupBase=[String(r.contract).trim(),String(r.maKH||'').trim()];
-      if(key===overdueTrackerKey(r,'principal'))groups.add([...groupBase,'principal'].join('|'));
-      if(key===overdueTrackerKey(r,'interest'))groups.add([...groupBase,'interest'].join('|'));
-    });
-  });
-  if(!groups.size)return [...selected];
-  Object.values(ledger).forEach(e=>{
-    if(!e||e.source!=='scheduled_due'||!e.key||!e.contract||!e.kind)return;
-    const group=[String(e.contract).trim(),String(e.maKH||'').trim(),e.kind].join('|');
-    const ordinal=dateOrdinal(e.firstDueDate);
-    if(groups.has(group)&&ordinal!==null&&ordinal<=nowOrdinal)selected.add(e.key);
+    if(!e||e.source==='scheduled_due'||!e.contract||!e.kind)return;
+    const period=dateOrdinal(e.nextScheduledDate),due=dkey(e.lastRolloverDate||e.firstDueDate||addMonthsKeepDay(e.nextScheduledDate,-1));
+    const dueOrdinal=dateOrdinal(due);
+    if(period===null||dueOrdinal===null||dueOrdinal>=period||dueOrdinal>dateOrdinal(todayDate()))return;
+    const scheduledKey=trackedScheduledKey(e,e.kind,due);
+    if(ledger[scheduledKey])selected.add(scheduledKey);
   });
   return [...selected];
 }
+
 function sourceOverdueShadowsScheduled(e){
   if(!e||e.source!=='scheduled_due'||e.status!=='open')return false;
   const oldDay=dateOrdinal(e.firstDueDate),today=dateOrdinal(todayDate());
@@ -1552,6 +1548,10 @@ function sourceOverdueShadowsScheduled(e){
   return (state.loans||[]).some(r=>{
     if(String(r.contract||'').trim()!==String(e.contract||'').trim()
        ||String(r.maKH||'').trim()!==String(e.maKH||'').trim())return false;
+    const period=dateOrdinal(loanScheduledDate(r,e.kind));
+    if(period===null||oldDay>=period)return false;
+    const tracked=overdueEntryForLoan(r,e.kind);
+    if(tracked&&tracked.status!=='open')return false;
     return e.kind==='principal'?Number(r.vonQH||0)>0:(Number(r.laiQH||0)+Number(r.laiPhat||0)>0);
   });
 }
@@ -1573,13 +1573,37 @@ function saveOverdueTrackerStore(store,reason,cloudDirty=true){
 }
 function syncOverdueTrackerFromLoans(cloudDirty=false){
   const old=overdueTrackerStore(), next={...old}, now=new Date().toISOString(), today=dkey(todayDate()), seen=new Set();
+  const openByContract=new Map();
+  Object.entries(old).forEach(([key,entry])=>{
+    if(!key.startsWith('overdue|')||!entry||entry.status!=='open')return;
+    const scope=overdueContractKey(entry,entry.kind);
+    if(!openByContract.has(scope))openByContract.set(scope,[]);
+    openByContract.get(scope).push(key);
+  });
+  const paid=paidStore();
   (state.loans||[]).forEach(r=>{
     const overdueInterest=Math.max(0,Number(r.laiQH||0)),penaltyInterest=Math.max(0,Number(r.laiPhat||0));
     [['principal',Number(r.vonQH||0),r.vonDate,0,0],['interest',overdueInterest+penaltyInterest,r.laiDate,overdueInterest,penaltyInterest]].forEach(([kind,amount,nextDate,interestOverdueAmount,penaltyAmount])=>{
-      const key=overdueTrackerKey(r,kind); seen.add(key); const previous=next[key];
+      const key=overdueTrackerKey(r,kind),scope=overdueContractKey(r,kind),period=dkey(nextDate);
+      seen.add(key);
+      const previous=next[key],legacy=next[scope];
       if(amount>0){
-        const seed=previous||{firstSeenDate:today,baseAsOfDate:today,baseDays:null,status:'open'};
-        const status=['paid','paid_waiting_clear'].includes(seed.status)?'paid':'open';
+        const legacyReceipt=paid.loan[scope];
+        const legacyPaidPeriod=dkey(legacyReceipt&&(kind==='principal'?legacyReceipt.vonDate:legacyReceipt.laiDate));
+        const legacyPaid=legacy&&['paid','paid_waiting_clear'].includes(legacy.status);
+        const matchingLegacyReceipt=isActivePaidEntry(legacyReceipt)&&!!period&&legacyPaidPeriod===period;
+        // Dữ liệu cũ có thể đã ghi đè nextScheduledDate dù dấu tick thuộc kỳ trước.
+        const legacyPeriod=(legacyPaid&&legacyPaidPeriod)||dkey(legacy&&legacy.nextScheduledDate);
+        const inherited=key!==scope&&legacy&&legacyPeriod===period&&legacy.status!=='closed'?legacy:null;
+        const seed=previous||inherited||{firstSeenDate:today,baseAsOfDate:today,baseDays:null,status:'open'};
+        const status=['paid','paid_waiting_clear'].includes(seed.status)||(!previous&&matchingLegacyReceipt)||isLoanPaid(key,r)?'paid':'open';
+        (openByContract.get(scope)||[]).forEach(oldKey=>{
+          const entry=next[oldKey];
+          const entryPeriod=dkey(entry.nextScheduledDate);
+          if(oldKey!==key&&(!entryPeriod||(period&&entryPeriod<=period))){
+            next[oldKey]={...entry,status:'closed',present:false,updatedAt:now};
+          }
+        });
         const workflowStatus=['unreported','reported','resolved'].includes(seed.workflowStatus)?seed.workflowStatus:'unreported';
         const candidate={...seed,key,kind,kindLabel:kind==='interest'?(penaltyAmount>0?'Lãi + Lãi phạt':'Lãi'):'Gốc',maKH:r.maKH||'',name:r.name||'',contract:r.contract||'',cbtd:r.cbtd||'',amount,interestOverdueAmount,penaltyAmount,nextScheduledDate:dkey(nextDate),lastSeenDate:today,present:true,status,workflowStatus};
         const same=previous&&['kind','kindLabel','maKH','name','contract','cbtd','amount','interestOverdueAmount','penaltyAmount','nextScheduledDate','lastSeenDate','present','status','workflowStatus'].every(k=>String(previous[k]??'')===String(candidate[k]??''));
@@ -2028,9 +2052,9 @@ function isShortTermLoanUnderOneYear(r){return !isLoanTermAtLeastOneYear(r)}
 function loanLegacyKey(r){return ['loan',r.contract||'',r.maKH||'',norm(r.name||''),dkey(r.vonDate),dkey(r.laiDate)].join('|')}
 function loanObligationKey(r,kind,dueDate,amount){return ['loan',kind||'KHOAN_VAY',r.contract||'',r.maKH||'',norm(r.name||''),dkey(dueDate)].join('|')}
 function loanObligationLegacyAmountKey(r,kind,dueDate,amount){return ['loan',kind||'KHOAN_VAY',r.contract||'',r.maKH||'',norm(r.name||''),dkey(dueDate),Number(amount||0)].join('|')}
-function loanStoredKeyMatches(stored,key){return stored===key||String(stored||'').startsWith(String(key||'')+'|')}
+function loanStoredKeyMatches(stored,key){return stored===key||(String(key||'').startsWith('loan|')&&String(stored||'').startsWith(String(key||'')+'|'))}
 function loanPaidKey(r){return loanLegacyKey(r)}
-function todayPaidKey(row){return ['today',dkey(new Date()),row.maKH||'',norm(row.name||''),dkey(row&&row.dueDate)].join('|')}
+function todayPaidKey(row){return ['today',dkey(todayDate()),row.maKH||'',norm(row.name||''),dkey(row.dueDate),row.hasOver||row.overdueTracker||row.overdueUnknown?'overdue':'scheduled'].join('|')}
 function emptyPaidStore(){return {today:{},loan:{},deposit:{},birthday:{}}}
 function paidStore(){if(perf.paidCache)return perf.paidCache;const s=storageGet(PAID_KEY,emptyPaidStore())||emptyPaidStore();s.today=s.today||{};s.loan=s.loan||{};s.deposit=s.deposit||{};s.birthday=s.birthday||{};perf.paidCache=s;return s}
 function cleanPrincipalSpreadPaidStore(s){
@@ -2071,8 +2095,9 @@ function hasInterestOverdue(r){return Number(r&&r.laiQH||0)>0||Number(r&&r.laiPh
 function addMonthsKeepDay(d,n){
   const x=excelDate(d);
   if(!x)return null;
-  const y=new Date(x.getFullYear(),x.getMonth()+Number(n||0),x.getDate());
-  y.setHours(0,0,0,0);
+  const y=new Date(x.getFullYear(),x.getMonth()+Number(n||0),1);
+  const lastDay=new Date(y.getFullYear(),y.getMonth()+1,0).getDate();
+  y.setDate(Math.min(x.getDate(),lastDay));
   return y;
 }
 function isSameOrFutureMonth(d,base){
@@ -2165,12 +2190,6 @@ function loanDueParts(r,rangeDays){
   let kind='';if(includePrincipal&&includeInterest)kind='Gốc + Lãi';else if(includePrincipal)kind='Gốc';else if(includeInterest)kind='Lãi';
   return {principalDue,interestDue,scheduledPrincipalDue,scheduledInterestDue,includePrincipal,includeInterest,principal,interest,overduePrincipal,scheduledPrincipal,overdueInterest,scheduledInterest,need:principal+interest,minDays,dueDate,principalDate,interestDate,kind,consumer,business,rawPrincipal,rawInterest,dv,dl,dvRaw,dlRaw,hasPrincipalOverdue:hasPrincipalOverdue(r),hasInterestOverdue:hasInterestOverdue(r)}
 }
-function loanDisplayObligationKey(r,kindLabel,due,amount){
-  const kind=kindLabel==='Lãi'?'interest':'principal';
-  const overdue=kind==='interest'?hasInterestOverdue(r):hasPrincipalOverdue(r);
-  const e=overdue?overdueEntryForLoan(r,kind):null;
-  return e&&e.status!=='closed'?e.key:loanObligationKey(r,kindLabel,due,amount);
-}
 function loanDueComponents(r,d){
   d=d||loanDueParts(r,30);const out=[];
   if(d.includePrincipal&&d.overduePrincipal>0){
@@ -2194,7 +2213,7 @@ function loanDueComponents(r,d){
   }
   return out
 }
-function groupLoanComponentsByDueDate(components){const map=new Map(); (components||[]).forEach(c=>{const k=dkey(c&&c.dueDate)||'NO_DATE'; if(!map.has(k))map.set(k,[]); map.get(k).push(c)}); return [...map.values()]}
+function groupLoanComponentsByDueDate(components){const map=new Map(); (components||[]).forEach(c=>{const overdue=c.trackerKey||c.principalPart==='overdue'||c.interestPart==='overdue'||c.days<0; const k=[dkey(c.dueDate)||'NO_DATE',overdue?'overdue':'scheduled'].join('|'); if(!map.has(k))map.set(k,[]); map.get(k).push(c)}); return [...map.values()]}
 function makeDueRowFromComponents(r,components,d){components=components||[]; const principal=components.reduce((s,c)=>s+Number(c.principal||0),0), interest=components.reduce((s,c)=>s+Number(c.interest||0),0); const days=components.map(c=>c.days).filter(x=>x!==null&&x!==undefined); const minDays=days.length?Math.min(...days):null; const dueComp=(minDays!==null?components.find(c=>c.days===minDays):components[0])||{}; let kind=''; if(principal>0&&interest>0)kind='Gốc + Lãi'; else if(principal>0)kind='Gốc'; else if(interest>0)kind='Lãi'; return {raw:r,key:components.map(c=>c.key).join('||'),componentKeys:components.map(c=>c.key),components,maKH:r.maKH,name:r.name,contract:r.contract,loanType:r.loanType||'Kinh doanh',cbtd:r.cbtd,kind,minDays,dueDate:dueComp.dueDate||null,principal,interest,need:principal+interest,consumer:d&&d.consumer,business:d&&d.business,overdueTracker:components.some(c=>!!c.trackerKey),overdueUnknown:components.some(c=>!!c.overdueUnknown)}}
 function findLoanComponentByKey(key){for(const r of state.loans){const d=loanDueParts(r,99999); const c=loanDueComponents(r,d).find(x=>x.key===key||x.legacyKey===key); if(c)return c} return null}
 function loanPaidEntryFromComponent(c,r,source,extra){c=c||{}; return loanPaidEntry(c.key,c.raw||r||{},source,{kind:c.kind,dueDate:c.dueDate,amount:c.amount,principal:c.principal,interest:c.interest,...(extra||{})})}
@@ -2217,7 +2236,7 @@ function setPrincipalPaid(key,checked){
   // Không expand sang toàn bộ component Gốc/Lãi của cùng khoản vay để tránh mất các món còn lại của KH.
   const s=cleanPrincipalSpreadPaidStore(paidStore());
   s.loan=s.loan||{};
-  const keys=[...new Set(String(key||'').split('||').filter(Boolean))];
+  const keys=linkedLoanPaidKeys(key);
   keys.forEach(k=>{
     if(checked){
       s.loan[k]=paidActiveEntry(loanPaidEntryFromKey(k,'principal',{principalTickKey:k}));
@@ -2225,6 +2244,7 @@ function setPrincipalPaid(key,checked){
       s.loan[k]=paidRestoredEntry(k,'loan',s.loan[k]||loanPaidEntryFromKey(k,'principal',{principalTickKey:k}),{source:'principal'});
     }
   });
+  updateOverdueTrackerPaidFromKeys(keys.join('||'),checked);
   savePaidStore(s,checked?'tích riêng 1 món đáo hạn gốc Tab 2':'khôi phục riêng 1 món đáo hạn gốc Tab 2');
   renderAll();
 }
@@ -2245,16 +2265,18 @@ function setTodayPaid(key,checked){
   const s=paidStore();
   s.today=s.today||{}; s.loan=s.loan||{};
   const row=todayBaseRows().find(x=>x.key===key);
-  const loanItems=(row&&row.loanItems)||[];
+  const rowKeys=row?row.loanKeys:[];
+  const recordedKeys=s.today[key]&&s.today[key].loanKeys;
+  const affected=!checked&&Array.isArray(recordedKeys)?recordedKeys:linkedLoanPaidKeys(rowKeys.join('||'));
   if(checked){
-    s.today[key]=paidActiveEntry(todayPaidEntry(key,row,{loanKeys:loanItems.flatMap(x=>(x.components&&x.components.length?x.components:[{key:x.key}]).map(c=>c.key)).filter(Boolean)}));
-    loanItems.forEach(x=>{(x.components&&x.components.length?x.components:[{key:x.key,raw:x.raw,kind:x.kind,dueDate:x.dueDate,amount:x.need,principal:x.principal,interest:x.interest}]).forEach(c=>{s.loan[c.key]=paidActiveEntry(loanPaidEntryFromComponent(c,x.raw,'today',{todayKey:key}))})});
+    if(!row||!affected.length)return;
+    s.today[key]=paidActiveEntry(todayPaidEntry(key,row,{loanKeys:affected}));
+    affected.forEach(k=>{s.loan[k]=paidActiveEntry(loanPaidEntryFromKey(k,'today',{todayKey:key}))});
   }else{
     s.today[key]=paidRestoredEntry(key,'today',s.today[key]||todayPaidEntry(key,row));
-    loanItems.forEach(x=>{(x.components&&x.components.length?x.components:[{key:x.key}]).forEach(c=>{if(c.key)s.loan[c.key]=paidRestoredEntry(c.key,'loan',s.loan[c.key]||loanPaidEntryFromKey(c.key,'today',{todayKey:key}),{source:'today',todayKey:key})})});
+    affected.forEach(k=>{s.loan[k]=paidRestoredEntry(k,'loan',s.loan[k]||loanPaidEntryFromKey(k,'today',{todayKey:key}),{source:'today',todayKey:key})});
   }
-  const overdueKeys=loanItems.flatMap(x=>(x.components&&x.components.length?x.components:[{key:x.key}]).map(c=>c.key)).filter(Boolean).join('||');
-  updateOverdueTrackerPaidFromKeys(linkedLoanPaidKeys(overdueKeys).join('||'),checked);
+  updateOverdueTrackerPaidFromKeys(affected.join('||'),checked);
   savePaidStore(s,checked?'tích đã thanh toán tab 1 và ghi vào sổ xử lý':'khôi phục dòng tab 1 khỏi sổ xử lý');
   renderAll();
 }
@@ -2269,12 +2291,17 @@ function syncTodayPaidToLoans(){
     const isLegacyLoanGroup=(v&&v.source==='today')||hasLoanKeys;
     // Chỉ chuyển các bản ghi vay cũ sang scope loan. Thẻ/việc khác phải giữ lại trong scope today để hiện trong Sổ đã xử lý.
     if(!isLegacyLoanGroup)return;
-    const row=todayBaseRows().find(x=>x.key===key);
     const at=(v&&v.at)||new Date().toISOString();
-    if(row&&(row.loanItems||[]).length){
-      row.loanItems.forEach(x=>{(x.components&&x.components.length?x.components:[{key:x.key,raw:x.raw,kind:x.kind,dueDate:x.dueDate,amount:x.need,principal:x.principal,interest:x.interest}]).forEach(c=>{if(!isActivePaidEntry(s.loan[c.key])){s.loan[c.key]=paidActiveEntry(loanPaidEntryFromComponent(c,x.raw,'today',{todayKey:key,at}));changed=true}})});
-    }else if(v&&Array.isArray(v.loanKeys)){
-      v.loanKeys.forEach(k=>{if(!isActivePaidEntry(s.loan[k])){s.loan[k]=paidActiveEntry(loanPaidEntryFromKey(k,'today',{todayKey:key,at}));changed=true}});
+    if(hasLoanKeys){
+      v.loanKeys.forEach(k=>{
+        if(!s.loan[k]){
+          s.loan[k]=paidActiveEntry(loanPaidEntryFromKey(k,'today',{todayKey:key,at}));
+          changed=true;
+        }
+      });
+    }else{
+      // Lịch sử không có khóa từng món vẫn xem được trong sổ, không suy ra từ dòng hiện thời.
+      return;
     }
     delete s.today[key]; changed=true;
   });
@@ -2493,7 +2520,13 @@ function updateLoanOutstandingAt(idx,val,rerender,inputEl){
     setSaveStatus('Đã lưu và đồng bộ dư nợ. Tab 1 và Tab 3 sẽ lấy ngay theo dư nợ mới.');
   }
 }
-function principalBaseRows(filterPaid=true){return state.loans.filter(isBusinessLoan).filter(isShortTermLoanUnderOneYear).filter(r=>r.vonDate||hasPrincipalOverdue(r)).map(r=>{const amt=loanPrincipalDueAmount(r),due=loanEffectiveDueDate(r,'principal');return {...r,raw:r,kind:'Gốc',days:loanEffectiveDays(r,'principal'),dueDate:due,principal:amt,interest:0,need:amt,paidKey:loanDisplayObligationKey(r,'Gốc',due,amt)}}).filter(r=>Number(r.need||0)>0).filter(r=>!filterPaid||(!isLoanPaid(r.paidKey,r)&&!isOverdueTrackerPaidKey(r.paidKey)))}
+function principalBaseRows(filterPaid=true){
+  return state.loans.filter(isBusinessLoan).filter(isShortTermLoanUnderOneYear)
+    .flatMap(r=>loanDueComponents(r,loanDueParts(r,Infinity))
+      .filter(c=>c.principal>0)
+      .map(c=>({...r,raw:r,kind:'Gốc',days:c.days,dueDate:c.dueDate,principal:c.principal,interest:0,need:c.amount,paidKey:c.key})))
+    .filter(r=>!filterPaid||(!isLoanPaid(r.paidKey,r.raw)&&!isOverdueTrackerPaidKey(r.paidKey)));
+}
 function applyPrincipal(){let rows=principalBaseRows(); const q=norm($('principalSearch')?.value||''),cb=officerFilterValue('principalCBTD'),st=$('principalStatus')?.value||'all',sort=$('principalSort')?.value||'date_asc'; if(q)rows=rows.filter(x=>norm(`${x.maKH} ${x.name} ${x.contract} ${x.cbtd}`).includes(q)); if(cb)rows=rows.filter(x=>sameOfficerName(x.cbtd,cb)); if(st==='over')rows=rows.filter(x=>x.days!==null&&x.days<0); if(st==='today')rows=rows.filter(x=>x.days===0); if(st==='soon7')rows=rows.filter(x=>x.days!==null&&x.days>=0&&x.days<=7); if(st==='soon30')rows=rows.filter(x=>x.days!==null&&x.days>=0&&x.days<=30); let cmp; if(sort==='amount_desc')cmp=(a,b)=>((b.principal||0)-(a.principal||0))||cmpNameAsc(a,b); else if(sort==='name_asc')cmp=cmpNameAsc; else cmp=(a,b)=>((a.days??99999)-(b.days??99999))||cmpNameAsc(a,b); return sortKeepCustomerTogether(rows,cmp)}
 function renderPrincipal(){const rows=applyPrincipal(); const totalPrincipal=rows.reduce((s,x)=>s+(x.principal||0),0), totalOutstanding=rows.reduce((s,x)=>s+(x.outstanding||0),0), khCount=new Set(rows.map(x=>x.maKH||norm(x.name||''))).size, over=rows.filter(x=>x.days!==null&&x.days<0).length, today=rows.filter(x=>x.days===0).length, soon7=rows.filter(x=>x.days!==null&&x.days>0&&x.days<=7).length, soon30=rows.filter(x=>x.days!==null&&x.days>7&&x.days<=30).length; if($('principalMetrics'))$('principalMetrics').innerHTML=`<div class="metric"><div class="metric-lbl">📋 Khách đáo hạn gốc</div><div class="metric-val red">${khCount}</div><div class="metric-sub">${rows.length} hợp đồng/dòng</div></div><div class="metric"><div class="metric-lbl">🔴 Quá hạn</div><div class="metric-val red">${over}</div><div class="metric-sub">Đến hạn hôm nay ${today}</div></div><div class="metric"><div class="metric-lbl">🟠 Sắp đến hạn</div><div class="metric-val amber">${soon7}</div><div class="metric-sub">≤7 ngày · 8-30 ngày: ${soon30}</div></div><div class="metric"><div class="metric-lbl">💵 Gốc đến hạn</div><div class="metric-val blue" style="font-size:17px">${moneyShort(totalPrincipal)}</div><div class="metric-sub">${moneyShort(totalPrincipal)}</div></div><div class="metric"><div class="metric-lbl">💳 Dư nợ liên quan</div><div class="metric-val green" style="font-size:17px">${moneyShort(totalOutstanding)}</div><div class="metric-sub">Theo dòng đang lọc</div></div>`; const empty=$('principalEmpty'),wrap=$('principalWrap'),body=$('principalBody'); if(!rows.length){empty.style.display='block';wrap.style.display='none';empty.textContent='Không có hồ sơ vay kinh doanh ngắn hạn dưới 1 năm đến hạn gốc theo bộ lọc hiện tại, hoặc đã được tích thanh toán.'; $('principalFooter').textContent='';return} empty.style.display='none';wrap.style.display='block'; body.innerHTML=rows.map((r,i)=>{const loanIdx=state.loans.indexOf(r.raw||r);return `<tr class="${r.days!==null&&r.days<=7?(r.days<0?'row-over':'row-soon'):''}"><td class="center"><input class="paid-check" type="checkbox" onchange="setPrincipalPaid('${jsq(r.paidKey)}',this.checked)"></td><td class="center">${i+1}</td><td class="mono">${html(r.maKH||'—')}</td><td style="font-weight:700">${html(r.name||'—')}</td><td class="mono">${html(r.contract||'—')}</td><td>${html(r.loanType||'Kinh doanh')}</td><td>${html(r.cbtd||'—')}</td><td class="num"><input class="edit-input mono debt-input debt-edit" inputmode="numeric" value="${attr(Number(r.outstanding||0).toLocaleString('vi-VN'))}" title="Sửa dư nợ tại đây; cùng hợp đồng sẽ tự cập nhật sang Tab 1 và Tab 3" oninput="updateLoanOutstandingAt(${loanIdx},this.value,false,this)" onchange="updateLoanOutstandingAt(${loanIdx},this.value,true,this)"></td><td>${fmtDate(r.dueDate)}</td><td class="num">${money(r.principal||0)}</td><td>${r.days!==null&&r.days<=7?`<span class="due-red-text">${dayText(r.days)}</span>`:dayText(r.days)}</td><td>${statusBadge(r.days)}</td></tr>`}).join(''); $('principalFooter').textContent=`Hiển thị ${rows.length} dòng vay kinh doanh ngắn hạn dưới 1 năm${quickFilterSuffix()} · Có thể sửa trực tiếp cột Dư nợ; dữ liệu này dùng chung cho Tab 1 và Tab 3. Dòng có Vốn quá hạn sẽ tự tính đúng kỳ quá hạn.`}
 
@@ -3462,7 +3495,10 @@ function applyCloudPayload(data,source){
   if(notesObj&&typeof notesObj==='object')storageSet(NOTE_KEY,mergeByUpdatedAt(notesStore(),notesObj));
   if(overdueObj&&typeof overdueObj==='object')saveOverdueTrackerStore(mergeByUpdatedAt(overdueTrackerStore(),overdueObj),'đồng bộ sổ quá hạn từ cloud',false);
   if(debtObj&&typeof debtObj==='object')state.debtOverrides=mergeByUpdatedAt(normalizeDebtOverrides(state.debtOverrides),debtObj);
-  applyDebtOverridesToLoans();rebuildRuntimeIndexes();saveData({reason:'đồng bộ cloud'});
+  applyDebtOverridesToLoans();rebuildRuntimeIndexes();
+  syncOverdueTrackerFromLoans(false);
+  captureScheduledDueLedger(state.loans,false);
+  saveData({reason:'đồng bộ cloud'});
   if(uiObj&&typeof uiObj==='object')storageSet(UI_KEY,{...collectUIState(),...uiObj});
   syncTodayPaidToLoans();renderTopMetrics();renderActiveTab();updateHeader();
   cloudState.lastPullAt=data.updatedAt||new Date().toISOString();
