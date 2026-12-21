@@ -18,6 +18,7 @@ const FUNCTIONS = [
   "overdueLedgerRows",
   "overdueTrackerKey",
   "overdueContractKey",
+  "overduePaymentConflict",
   "loanContractId",
   "isCurrentTrackedLoan",
   "loanFromExcelSnapshot",
@@ -177,3 +178,21 @@ return true;
 assert.equal(vm.runInNewContext('(function(){\n' + mocks + FUNCTIONS.map(extractFunction).join('\n')
   + currentExcelScenario + '\n})()', {}, { timeout: 12000 }), true);
 console.log('PASS: current Excel controls LD membership and outstanding, including when the new report has no loans');
+
+const conflictScenario = `
+const loan={maKH:'SYN-03',contract:'LD-03',name:'KH TEST',vonDate:'2027-01-15'};
+const key=overdueTrackerKey(loan,'principal');
+state.reportMs=Date.parse('2026-12-21T07:39:12+07:00');
+store[key]={...loan,key,kind:'principal',amount:3000,status:'paid',present:true};
+paid[key]={status:'paid',at:'2026-12-21T06:00:00+07:00'};
+if(!overduePaymentConflict(key))throw Error('Newer report must flag the older overdue receipt');
+paid[key].at='2026-12-21T08:00:00+07:00';
+if(overduePaymentConflict(key))throw Error('Same report must respect a later tick');
+const old={reportMs:state.reportMs-1000,id:'old',uploadedAtMs:99999};
+const fresh={reportMs:state.reportMs,id:'fresh',uploadedAtMs:1000};
+if(mergeCloudDatasetLatest(old,fresh)!==fresh||!isOlderCloudLoanDataset(old))throw Error('Upload time defeated report time');
+return true;
+`;
+assert.equal(vm.runInNewContext('(function(){\n'+mocks+FUNCTIONS.map(extractFunction).join('\n')
+  +conflictScenario+'\n})()',{}, {timeout:12000}),true);
+console.log('PASS: LN80 report time and overdue receipt reconciliation');

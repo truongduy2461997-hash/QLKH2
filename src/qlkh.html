@@ -1032,9 +1032,32 @@
     .cloud-auth-actions{grid-template-columns:1fr}
   }
 </style>
+<style>
+#loanReview{width:min(740px,95vw);max-height:88vh;padding:20px;border:0;border-radius:18px;color:#183751;box-shadow:0 14px 70px #00162e44;margin:auto;background:white}
+#loanReview::backdrop{background:#102a4366}
+#loanReview header,#loanReview nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+#loanReview header{justify-content:space-between}
+#loanReview h2{font-size:19px;margin:0}
+#loanReview input{padding:9px;border:1px solid #c4d4e0;border-radius:9px;min-width:0}
+#reviewSearch{flex:1 1 190px}
+#loanReview small,#reviewCaption{color:#526c81;font-size:13px}
+#reviewCount{color:#005c78;font-weight:700;padding:10px 0}
+#reviewList{max-height:54vh;overflow:auto;overflow-wrap:anywhere}
+#reviewList article{border-top:1px solid #dce6ed;line-height:1.55;padding:12px 3px;font-size:14px}
+#reviewList b{margin-right:12px}
+#loanReview .btn{background:#e6f1fa;color:#17446c;border:0;padding:8px 12px}
+</style>
 </head>
 <body>
 <div class="app">
+  <dialog id="loanReview" aria-labelledby="reviewTitle">
+    <header><h2 id="reviewTitle"></h2><button class="btn" onclick="this.closest('dialog').close()">Đóng</button></header>
+    <div id="reviewCaption"></div>
+    <nav><input id="reviewSearch" type="search" placeholder="Tên, mã KH, LD, thao tác…" oninput="renderLoanReview()">
+    <input type="date" id="reviewDay" onchange="renderLoanReview()" aria-label="Ngày ghi nhật ký">
+    <button id="reviewExport" class="btn">Xuất Excel</button></nav>
+    <div id="reviewCount"></div><div id="reviewList"></div>
+  </dialog>
   <input type="file" id="fileIn" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleFile(this)">
   <div id="cloudAuthModal" class="cloud-auth-modal" hidden aria-hidden="true">
     <div class="cloud-auth-card" role="dialog" aria-modal="true" aria-labelledby="cloudAuthTitle">
@@ -1063,6 +1086,9 @@
           <button class="btn" onclick="openUpload()">📂 Tải/đổi file</button>
           <button class="btn btn-green" onclick="manualSaveAll()">💾 Lưu dữ liệu</button>
           <button class="btn" onclick="openPaidLog()">📋 Sổ đã xử lý</button>
+          <button class="btn" onclick="openLoanReview('history')">📋 Nhật ký hoạt động</button>
+          <button class="btn" onclick="openLoanReview('diff')">⚠️ Kiểm tra chênh lệch<span id="reviewBadge"></span></button>
+          <button class="btn" onclick="openLoanReview('overdue')">🔍 Rà soát quá hạn</button>
           <button class="btn btn-danger" onclick="clearAllData()">🗑 Xóa dữ liệu</button>
         </div>
       </div>
@@ -1231,6 +1257,7 @@ function rebuildRuntimeIndexes(){
 function runtimeCustomerInfo(maKH,name){const ma=String(maKH||'').trim(),n=norm(name||'');return (ma&&perf.customerByMa.get(ma))||(n&&perf.customerByName.get(n))||{}}
 function loanContractId(row){return String(row&&row.contract||'').trim().toUpperCase()}
 function isCurrentTrackedLoan(entry){
+  if(!entry)return false;
   const id=loanContractId(entry);
   return !!id&&perf.loanContracts.has(id);
 }
@@ -1522,12 +1549,12 @@ function sourceOverdueShadowsScheduled(e){
     const period=dateOrdinal(loanScheduledDate(r,e.kind));
     if(period===null||oldDay>=period)return false;
     const tracked=overdueEntryForLoan(r,e.kind);
-    if(tracked&&tracked.status!=='open')return false;
+    if(tracked&&tracked.status!=='open'&&!overduePaymentConflict(tracked.key))return false;
     return e.kind==='principal'?Number(r.vonQH||0)>0:(Number(r.laiQH||0)+Number(r.laiPhat||0)>0);
   });
 }
 
-function isOverdueTrackerPaidKey(key){const e=overdueTrackerStore()[key];return !!(e&&['paid','paid_waiting_clear'].includes(e.status))}
+function isOverdueTrackerPaidKey(key){if(overduePaymentConflict(key))return false;const e=overdueTrackerStore()[key];return !!(e&&['paid','paid_waiting_clear'].includes(e.status))}
 function overdueTrackedDays(r,kind){
   const e=overdueEntryForLoan(r,kind);
   if(!e||e.baseDays===null||e.baseDays===undefined||e.baseDays==='')return null;
@@ -1631,7 +1658,7 @@ function captureRolledScheduledObligations(previousLoans,nextLoans){
   return count;
 }
 function overdueLedgerRows(){
-  return Object.values(overdueTrackerStore()).filter(e=>isCurrentTrackedLoan(e)&&e.status!=='closed'&&(e.source!=='scheduled_due'||(dateOrdinal(e.firstDueDate)!==null&&dateOrdinal(e.firstDueDate)<dateOrdinal(todayDate())))&&!sourceOverdueShadowsScheduled(e)).map(e=>({...e,status:e.status==='paid_waiting_clear'?'paid':e.status,currentDays:(e.baseDays===null||e.baseDays===undefined||e.baseDays==='')?null:Math.max(0,Math.round(Number(e.baseDays)||0)+Math.max(0,(dateOrdinal(todayDate())??0)-(dateOrdinal(e.baseAsOfDate||e.firstSeenDate||todayDate())??0)))})).sort((a,b)=>((b.currentDays??-1)-(a.currentDays??-1))||(Number(b.amount||0)-Number(a.amount||0))||String(a.name||'').localeCompare(String(b.name||''),'vi'));
+  return Object.values(overdueTrackerStore()).filter(e=>isCurrentTrackedLoan(e)&&e.status!=='closed'&&(e.source!=='scheduled_due'||(dateOrdinal(e.firstDueDate)!==null&&dateOrdinal(e.firstDueDate)<dateOrdinal(todayDate())))&&!sourceOverdueShadowsScheduled(e)).map(e=>({...e,status:overduePaymentConflict(e.key)?'open':e.status==='paid_waiting_clear'?'paid':e.status,currentDays:(e.baseDays===null||e.baseDays===undefined||e.baseDays==='')?null:Math.max(0,Math.round(Number(e.baseDays)||0)+Math.max(0,(dateOrdinal(todayDate())??0)-(dateOrdinal(e.baseAsOfDate||e.firstSeenDate||todayDate())??0)))})).sort((a,b)=>((b.currentDays??-1)-(a.currentDays??-1))||(Number(b.amount||0)-Number(a.amount||0))||String(a.name||'').localeCompare(String(b.name||''),'vi'));
 }
 function normalizeOverdueWorkflowStatus(v){return ['unreported','reported','resolved'].includes(v)?v:'unreported'}
 function overdueWorkflowLabel(v){v=normalizeOverdueWorkflowStatus(v);return v==='reported'?'Đã báo cáo':(v==='resolved'?'Đã xử lý':'Chưa báo cáo')}
@@ -1751,8 +1778,8 @@ function loanFromExcelSnapshot(row){
   // Bản lưu cũ có thể đã ghi đè dư nợ gốc; chỉ lần nhập Excel mới mới có thể phục hồi số đó.
   return {...loan,outstanding:null};
 }
-function serializableState(){return {loans:state.loans,customers:state.customers,deposits:state.deposits,creditCards:state.creditCards,renewals:state.renewals,insurances:state.insurances,customerNotes:notesStore()}}
-function setState(obj){obj=obj||{};if(obj.customerNotes)storageSet(NOTE_KEY,mergeByUpdatedAt(notesStore(),obj.customerNotes));state.loans=Array.isArray(obj.loans)?obj.loans.map(loanFromExcelSnapshot):[];state.customers=Array.isArray(obj.customers)?obj.customers:[];state.deposits=Array.isArray(obj.deposits)?obj.deposits:[];state.creditCards=Array.isArray(obj.creditCards)?obj.creditCards:[];state.renewals=Array.isArray(obj.renewals)?obj.renewals:[];state.insurances=Array.isArray(obj.insurances)?obj.insurances:[];normalizeDateFields();applyNoteOverridesToCustomers();normalizeDateFields();rebuildRuntimeIndexes();syncOverdueTrackerFromLoans(false);captureScheduledDueLedger(state.loans,false)}
+function serializableState(){return {reportMs:state.reportMs,reportName:state.reportName,loans:state.loans,customers:state.customers,deposits:state.deposits,creditCards:state.creditCards,renewals:state.renewals,insurances:state.insurances,customerNotes:notesStore()}}
+function setState(obj){obj=obj||{};state.reportMs=Number(obj.reportMs)||0;state.reportName=obj.reportName||'';if(obj.customerNotes)storageSet(NOTE_KEY,mergeByUpdatedAt(notesStore(),obj.customerNotes));state.loans=Array.isArray(obj.loans)?obj.loans.map(loanFromExcelSnapshot):[];state.customers=Array.isArray(obj.customers)?obj.customers:[];state.deposits=Array.isArray(obj.deposits)?obj.deposits:[];state.creditCards=Array.isArray(obj.creditCards)?obj.creditCards:[];state.renewals=Array.isArray(obj.renewals)?obj.renewals:[];state.insurances=Array.isArray(obj.insurances)?obj.insurances:[];normalizeDateFields();applyNoteOverridesToCustomers();normalizeDateFields();rebuildRuntimeIndexes();syncOverdueTrackerFromLoans(false);captureScheduledDueLedger(state.loans,false)}
 function dataSnapshot(){return {version:VERSION,savedAt:new Date().toISOString(),...serializableState()}}
 async function persistDataSnapshot(reason){
   if(perf.snapshotSaving){if(perf.snapshotDirty)perf.snapshotAgain=true;return perf.snapshotPromise}
@@ -1769,10 +1796,24 @@ function meta(){return storageGet(META_KEY,{version:VERSION})}
 function setSaveStatus(msg){const el=$('saveStatus'); if(!el)return; const last=lastSave(); const time=last&&last.at?new Date(last.at).toLocaleString('vi-VN'):''; el.textContent=(msg||'Đã tự lưu thao tác.')+(time?' · Lần lưu cuối: '+time:'')}
 function updateHeader(){const m=meta(); const up=m.uploadedAt?new Date(m.uploadedAt):null; const ls=lastSave(); const saved=ls&&ls.at?new Date(ls.at):null; $('headerDate').innerHTML=`<div>📅 Ngày hiện tại: <b>${fmtDate(new Date())}</b></div><div>${up?'⬆️ Dữ liệu mới nhất: '+html(up.toLocaleString('vi-VN')):'Chưa upload dữ liệu'}</div>${saved?`<div>💾 Lưu cuối: <b>${html(saved.toLocaleString('vi-VN'))}</b></div>`:''}${m.fileName?`<div class="file" title="${attr(m.fileName)}">File: ${html(m.fileName)}</div>`:''}`}
 
+const excelColumnCache=new WeakMap();
 function get(row, labels){
-  const keys=Object.keys(row||{});
-  for(const label of labels){const want=compact(label); for(const k of keys){if(compact(k)===want){const v=row[k]; if(v!==undefined&&v!==null&&String(v).trim()!=='')return v}}}
-  for(const label of labels){const want=norm(label); for(const k of keys){const nk=norm(k); if((nk.includes(want)||want.includes(nk))&&row[k]!==undefined&&row[k]!==null&&String(row[k]).trim()!=='')return row[k]}}
+  let columns=excelColumnCache.get(row);
+  if(!columns){
+    columns=Object.keys(row||{}).filter(k=>String(row[k]??'').trim()!=='')
+      .map(k=>({key:k,label:norm(k),compact:compact(k)}));
+    if(row&&typeof row==='object')excelColumnCache.set(row,columns);
+  }
+  for(const label of labels){
+    const exact=compact(label);
+    const column=columns.find(c=>c.compact===exact);
+    if(column)return row[column.key];
+  }
+  for(const label of labels){
+    const wanted=norm(label);
+    const column=columns.find(c=>c.label.includes(wanted)||wanted.includes(c.label));
+    if(column)return row[column.key];
+  }
   return '';
 }
 function matrixOf(ws){return XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true,blankrows:false})}
@@ -1925,7 +1966,19 @@ function insuranceAssetCustomerCandidate(v){const s=String(v||'').trim(),m=s.mat
 function parseInsurancePNT(rows){return (rows||[]).map(r=>{const assetId=String(get(r,['Mã TSBĐ','Ma TSBD','Mã tài sản bảo đảm','Ma tai san bao dam'])||'').trim();return {type:'BHPNT',contract:String(get(r,['Số HĐBH','So HDBH','HĐBH'])||'').trim(),application:String(get(r,['Số Giao dịch','So Giao dich'])||'').trim(),maKH:'',assetId,assetCustomerCandidate:insuranceAssetCustomerCandidate(assetId),name:String(get(r,['BMBH','Bên mua bảo hiểm','Ben mua bao hiem'])||'').trim(),status:String(get(r,['Trạng thái','Trang thai'])||'').trim(),recordDate:stableDateString(get(r,['Ngày thanh toán','Ngay thanh toan','Ngày hiệu lực HĐ','Ngay hieu luc HD'])),effectiveDate:stableDateString(get(r,['Ngày hiệu lực HĐ','Ngay hieu luc HD'])),expiryDate:stableDateString(get(r,['Ngày hết hiệu lực','Ngay het hieu luc'])),amount:num(get(r,['Doanh số phí bảo hiểm','Doanh so phi bao hiem'])),amountNoVat:num(get(r,['Doanh số phí bảo hiểm (không VAT)','Doanh so phi bao hiem khong VAT'])),faceAmount:0,product:String(get(r,['Tên Sản phẩm','Ten San pham','Sản phẩm','San pham'])||'').trim(),productGroup:String(get(r,['Tên CTBH','Ten CTBH'])||'').trim(),cbtd:canonicalOfficerName(get(r,['Tên NV nhập liệu CT.QLBH','Ten NV nhap lieu CT.QLBH'])),advisor:String(get(r,['Tên NV Bảo hiểm','Ten NV Bao hiem'])||'').trim(),income:num(get(r,['Thu nhập phân bổ CN/PGD','Thu nhap phan bo CN/PGD'])),source:'bảo hiểm PNT'}}).filter(x=>x.contract||x.name||x.amount||x.recordDate)}
 
 function uniqueCustomersFromData(source){const src=source||state,map=new Map(); [...(src.loans||[]),...(src.deposits||[])].forEach(x=>{const k=x.maKH||norm(x.name); if(!k||map.has(k))return; map.set(k,{maKH:x.maKH||'',name:x.name||'',phone:x.phone||'',note:'',address:'',birthday:'',cbtd:x.cbtd||x.daoName||x.sellId||''})}); return [...map.values()]}
-function loadWorkbook(wb){const saved=storageGet(DATA_KEY,null)||{};if(saved.customerNotes)storageSet(NOTE_KEY,mergeByUpdatedAt(notesStore(),saved.customerNotes));const out={loans:[],customers:[],deposits:[],creditCards:[],renewals:[],insurances:[],map:[],customerNotes:notesStore()};(wb.SheetNames||[]).forEach((sn,idx)=>{const ws=wb.Sheets[sn],type=detectSheet(ws,sn,idx);out.map.push(sn+' → '+(type||'bỏ qua'));if(!type)return;const rows=tableRows(ws,type);if(type==='loan')out.loans.push(...parseLoans(rows));if(type==='customer')out.customers.push(...parseCustomers(rows));if(type==='deposit')out.deposits.push(...parseDeposits(rows));if(type==='credit')out.creditCards.push(...parseCreditCards(rows));if(type==='renewal')out.renewals.push(...parseRenewals(rows));if(type==='insurance_nt')out.insurances.push(...parseInsuranceNT(rows));if(type==='insurance_pnt')out.insurances.push(...parseInsurancePNT(rows))});if(!out.customers.length)out.customers=uniqueCustomersFromData(out);const cloudBaseData=cloudBaseDataFrom(out);captureScheduledDueLedger(state.loans,true);setState(out);paidStore();saveData({immediate:true,reason:'upload Excel'});out.cloudBaseData=cloudBaseData;return out}
+function loadWorkbook(wb,fileName=''){const previous=state.loans;let hasLoans=false;const saved=storageGet(DATA_KEY,null)||{};if(saved.customerNotes)storageSet(NOTE_KEY,mergeByUpdatedAt(notesStore(),saved.customerNotes));const out={loans:[],customers:[],deposits:[],creditCards:[],renewals:[],insurances:[],map:[],customerNotes:notesStore()};(wb.SheetNames||[]).forEach((sn,idx)=>{const ws=wb.Sheets[sn],type=detectSheet(ws,sn,idx);out.map.push(sn+' → '+(type||'bỏ qua'));if(!type)return;const rows=tableRows(ws,type);if(type==='loan'){
+  hasLoans=true;
+  out.reportMs=readReportTime(ws);
+  out.reportName=fileName;
+  if(state.reportMs&&out.reportMs&&out.reportMs<state.reportMs)throw Error('LN80 cũ hơn báo cáo đang dùng ('+reportTime(state.reportMs)+').');
+  const headers=Object.keys(rows[0]||{}).map(compact);
+  if(!headers.some(h=>['sohopdong','hopdong','contract','ld'].includes(h))||
+     !headers.some(h=>['duno','soduno','outstanding'].includes(h)))throw Error('Kiểm tra cột LD và dư nợ của LN80.');
+  out.loans.push(...parseLoans(rows).filter(r=>r.contract));
+}if(type==='customer')out.customers.push(...parseCustomers(rows));if(type==='deposit')out.deposits.push(...parseDeposits(rows));if(type==='credit')out.creditCards.push(...parseCreditCards(rows));if(type==='renewal')out.renewals.push(...parseRenewals(rows));if(type==='insurance_nt')out.insurances.push(...parseInsuranceNT(rows));if(type==='insurance_pnt')out.insurances.push(...parseInsurancePNT(rows))});
+if(!hasLoans||!out.loans.length)throw Error('Không tìm thấy danh sách LD hợp lệ trong kế hoạch thu nợ.');
+if(state.reportMs&&!out.reportMs)throw Error('Không đọc được giờ xuất LN80 để so sánh với báo cáo đang dùng.');
+if(!out.customers.length)out.customers=uniqueCustomersFromData(out);const cloudBaseData=cloudBaseDataFrom(out);setState(out);auditImport(previous,"Nhập Excel");saveData({immediate:true,reason:'upload Excel'});out.cloudBaseData=cloudBaseData;return out}
 
 function customerInfo(maKH,name){return runtimeCustomerInfo(maKH,name)}
 function phoneFor(x){const c=runtimeCustomerInfo(x&&x.maKH,x&&x.name);return (x&&x.phone)||c.phone||''}
@@ -2055,7 +2108,7 @@ function paidActiveEntry(v){const now=new Date().toISOString(); return {...(v||{
 function paidRestoredEntry(key,scope,old,extra){const now=new Date().toISOString(); return {...(old||{}),...(extra||{}),scope:scope||((old&&old.scope)||''),key:key||((old&&old.key)||''),status:'restored',active:false,restored:true,restoredAt:now,updatedAt:now,restoreClientId:(typeof cloudState!=='undefined'&&cloudState.clientId)||''}}
 function latestPaidEntry(map,key,matcher){let best=null,bestT=-1; Object.entries(map||{}).forEach(([stored,v])=>{if(stored===key||(matcher&&matcher(stored,v))){const t=paidTime(v); if(!best||t>=bestT){best=v; bestT=t}}}); return best}
 function latestLoanPaidEntry(loan,k,r){return latestPaidEntry(loan,k,(stored,v)=>stored===k||loanStoredKeyMatches(stored,k))}
-function isLoanPaid(key,r){const s=paidStore(),loan=s.loan||{}; const keys=String(key||'').split('||').filter(Boolean); if(!keys.length)return false; return keys.every(k=>isActivePaidEntry(latestLoanPaidEntry(loan,k,r)))}
+function isLoanPaid(key,r){const s=paidStore(),loan=s.loan||{}; const keys=String(key||'').split('||').filter(Boolean); if(!keys.length)return false; return keys.every(k=>!overduePaymentConflict(k)&&isActivePaidEntry(latestLoanPaidEntry(loan,k,r)))}
 function isPaid(scope,key){const s=paidStore(); return isActivePaidEntry((s[scope]||{})[key])}
 function mergePaidMapByUpdatedAt(a,b){const out={...(a||{})}; Object.entries(b||{}).forEach(([k,v])=>{const old=out[k]; if(!old||paidTime(v)>=paidTime(old))out[k]=v}); return out}
 function mergePaidStoreByUpdatedAt(a,b){a=a||emptyPaidStore(); b=b||emptyPaidStore(); return {today:mergePaidMapByUpdatedAt(a.today,b.today),loan:mergePaidMapByUpdatedAt(a.loan,b.loan),deposit:mergePaidMapByUpdatedAt(a.deposit,b.deposit),birthday:mergePaidMapByUpdatedAt(a.birthday,b.birthday)}}
@@ -2187,7 +2240,7 @@ function findLoanComponentByKey(key){for(const r of state.loans){const d=loanDue
 function loanPaidEntryFromComponent(c,r,source,extra){c=c||{}; return loanPaidEntry(c.key,c.raw||r||{},source,{kind:c.kind,dueDate:c.dueDate,amount:c.amount,principal:c.principal,interest:c.interest,...(extra||{})})}
 function loanPaidEntryFromKey(key,source,extra){const c=findLoanComponentByKey(key); if(c)return loanPaidEntryFromComponent(c,c.raw,source,extra); const tracked=overdueTrackerStore()[key]; if(tracked){const days=(tracked.baseDays===null||tracked.baseDays===undefined||tracked.baseDays==='')?null:Math.max(0,Math.round(Number(tracked.baseDays)||0)+Math.max(0,(dateOrdinal(todayDate())??0)-(dateOrdinal(tracked.baseAsOfDate||tracked.firstSeenDate||todayDate())??0)));const amount=Number(tracked.amount||0),kind=tracked.kindLabel||'Khoản vay quá hạn';return loanPaidEntry(key,{},source,{maKH:tracked.maKH||'',name:tracked.name||'',contract:tracked.contract||'',cbtd:tracked.cbtd||'',kind,dueDate:tracked.source==='scheduled_due'?tracked.firstDueDate:(days===null?'':addDays(todayDate(),-days)),amount,principal:tracked.kind==='principal'?amount:0,interest:tracked.kind==='interest'?amount:0,...(extra||{})})} const r=findLoanByPaidKey(key)||{}; const p=String(key||'').split('|'); const kind=p[1]||'Khoản vay', dueDate=p[5]||'', amount=Number((extra&&extra.amount)||p[6]||0); return loanPaidEntry(key,r,source,{kind,dueDate,amount,principal:kind==='Gốc'?amount:0,interest:kind==='Lãi'?amount:0,...(extra||{})})}
 function makeLoanEntryFromDueRow(x,source,extra){return loanPaidEntryFromKey(x.key,source,{maKH:x.maKH,name:x.name,contract:x.contract,cbtd:x.cbtd,loanType:x.loanType,kind:x.kind,dueDate:x.dueDate,amount:x.need,principal:x.principal,interest:x.interest,...(extra||{})})}
-function savePaidStore(s,reason){s.today=s.today||{};s.loan=s.loan||{};s.deposit=s.deposit||{};s.birthday=s.birthday||{};storageSet(PAID_KEY,s);markLastSave(reason||'cập nhật sổ đã xử lý',true);markCloudDirty(reason||'cập nhật sổ đã xử lý');scheduleSaveUIState()}
+function savePaidStore(s,reason){auditPayments(storageGet(PAID_KEY,{}).loan||{},s.loan,'Trên máy');s.today=s.today||{};s.loan=s.loan||{};s.deposit=s.deposit||{};s.birthday=s.birthday||{};storageSet(PAID_KEY,s);markLastSave(reason||'cập nhật sổ đã xử lý',true);markCloudDirty(reason||'cập nhật sổ đã xử lý');scheduleSaveUIState()}
 function setLoanKeysPaid(keys,checked,source,extra){
   const s=paidStore(); s.loan=s.loan||{};
   const affected=linkedLoanPaidKeys(keys);
@@ -2276,6 +2329,137 @@ function syncTodayPaidToLoans(){
   if(changed)storageSet(PAID_KEY,s);
 }
 function clearPaid(scope){const s=paidStore(); if(scope==='today'){markPaidScopeRestored(s,'today'); markPaidScopeRestored(s,'loan',(k,v)=>v&&v.source==='today'); markPaidScopeRestored(s,'deposit',(k,v)=>v&&v.source==='today_deposit_action'); markPaidScopeRestored(s,'birthday',(k,v)=>v&&v.source==='birthday_week')} else if(scope==='loan'){markPaidScopeRestored(s,'loan'); markPaidScopeRestored(s,'today',(k,v)=>!v.source||v.source==='today')} else if(scope==='deposit')markPaidScopeRestored(s,'deposit'); else if(scope==='birthday')markPaidScopeRestored(s,'birthday'); else{markPaidScopeRestored(s,'today');markPaidScopeRestored(s,'loan');markPaidScopeRestored(s,'deposit');markPaidScopeRestored(s,'birthday')} savePaidStore(s,'hiện lại dòng đã tích'); renderAll()}
+const AUDIT_KEY='qlkh_loan_activity_v1';
+const reportTime=ms=>ms?new Date(ms).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):'Chưa có giờ xuất';
+function readReportTime(ws){
+  const header=matrixOf(ws).slice(0,5).flat().join(' ');
+  const match=header.match(/Generated\s*Date\s*:\s*(\d{1,2})-([a-z]{3})-(\d{4})\s+(\d{2}:\d{2}:\d{2})/i);
+  if(!match)return 0;
+  const month='JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ').indexOf(match[2].toUpperCase())+1;
+  return Date.parse(match[3]+'-'+String(month).padStart(2,'0')+'-'+match[1].padStart(2,'0')+'T'+match[4]+'+07:00')||0;
+}
+function auditHistory(){
+  const cutoff=Date.now()-90*86400000;
+  return storageGet(AUDIT_KEY,[]).filter(item=>item.time>=cutoff);
+}
+function auditWrite(events){
+  if(!events.length)return;
+  const time=Date.now();
+  const added=events.map(event=>({time,...event}));
+  if(!storageSet(AUDIT_KEY,added.concat(auditHistory()).slice(0,2000))){
+    setSaveStatus('Bộ nhớ đầy. Chưa ghi được nhật ký.');
+  }
+}
+function auditItem(row,action,detail,amount){
+  return {name:row.name||'',maKH:row.maKH||'',contract:row.contract||'',action,detail,amount};
+}
+function auditPayments(before,after,source){
+  const events=[];
+  for(const [key,item] of Object.entries(after||{})){
+    if(!item||isActivePaidEntry(before[key])===isActivePaidEntry(item))continue;
+    const action=isActivePaidEntry(item)?'Đã thanh toán':'Khôi phục';
+    events.push(auditItem(item,action,source+' · '+(item.kind||'')+' · '+(dkey(item.dueDate)||'Quá hạn'),item.amount));
+  }
+  auditWrite(events);
+}
+function auditImport(previous,source){
+  const old=new Map(previous.map(r=>[loanContractId(r),r]));
+  const events=[{action:source,detail:state.reportName+' · '+reportTime(state.reportMs)+' · '+state.loans.length+' dòng'}];
+  const summary=r=>[money(r.outstanding),dkey(r.vonDate),money(r.vonAmount),dkey(r.laiDate),money(r.laiAmount),money(r.vonQH),money(r.laiQH),money(r.laiPhat)].join(' / ');
+  for(const row of state.loans){
+    const prior=old.get(loanContractId(row));
+    if(!prior)events.push(auditItem(row,'LD mới','Dư nợ',row.outstanding));
+    else if(summary(row)!==summary(prior))events.push(auditItem(row,'Cập nhật LD','Dư nợ / kỳ gốc / gốc / kỳ lãi / lãi / gốc QH / lãi QH / phạt · '+summary(prior)+' → '+summary(row)));
+    old.delete(loanContractId(row));
+  }
+  for(const row of old.values())events.push(auditItem(row,'LD vắng trong báo cáo','Đã loại khỏi danh sách theo dõi',row.outstanding));
+  for(const row of loanReviewRows(false))events.push(auditItem(row,row.action,row.detail,row.amount));
+  auditWrite(events);
+}
+function overduePaymentConflict(key){
+  if(!state.reportMs||!key||!key.startsWith('overdue|'))return false;
+  const e=overdueTrackerStore()[key];
+  if(!e||e.present===false||e.status==='closed'||!(e.amount>0))return false;
+  const receipt=paidStore().loan[key];
+  if(receipt&&!isActivePaidEntry(receipt))return false;
+  if(!receipt&&!['paid','paid_waiting_clear'].includes(e.status))return false;
+  const legacy=paidStore().loan[overdueContractKey(e,e.kind)];
+  const paidMs=Date.parse(receipt?.at||e.paidAt||legacy?.at||'');
+  return Number.isFinite(paidMs)&&paidMs<state.reportMs;
+}
+function loanReviewRows(overdueOnly){
+  const visible=new Set(todayBaseRows().flatMap(row=>row.loanKeys));
+  const result=[];
+  for(const row of state.loans){
+    const parts=loanDueParts(row,7);
+    for(const c of loanDueComponents(row,parts)){
+      const overdue=c.principalPart==='overdue'||c.interestPart==='overdue';
+      if(overdueOnly&&!overdue)continue;
+      const hidden=!visible.has(c.key);
+      const conflict=overdue&&overduePaymentConflict(c.key);
+      if(!overdueOnly&&!hidden&&!conflict)continue;
+      const entry=overdueTrackerStore()[c.key];
+      const receipt=latestLoanPaidEntry(paidStore().loan,c.key,row);
+      const paid=isActivePaidEntry(receipt)||isOverdueTrackerPaidKey(c.key);
+      const action=conflict?'Đã hiện lại · LN80 mới vẫn quá hạn':
+        hidden?(paid?'Đang ẩn · đã tích thanh toán':'Thiếu trên danh sách thu'):'Đang theo dõi';
+      const detail=[c.kind,overdue?'Quá hạn':fmtDate(c.dueDate)];
+      if(overdue&&c.interestPart==='overdue'&&row.laiPhat>0)detail.push('gồm phạt '+money(row.laiPhat));
+      if(overdue&&c.days===null)detail.push('Chưa nhập ngày QH');
+      if(paid||conflict)detail.push('Tích lúc '+reportTime(Date.parse(receipt?.at||entry?.paidAt||'')));
+      const item=auditItem(row,action,detail.join(' · '),c.amount);
+      item.restore=hidden&&paid?c.key:'';
+      result.push(item);
+    }
+  }
+  return result;
+}
+let reviewMode='history',reviewData=[];
+function openLoanReview(mode){
+  reviewMode=mode;
+  const dialog=$('loanReview');
+  $('reviewTitle').textContent={history:'Nhật ký hoạt động',diff:'Kiểm tra chênh lệch',overdue:'Rà soát quá hạn'}[mode];
+  $('reviewSearch').value='';
+  $('reviewDay').value='';
+  $('reviewDay').hidden=mode!=='history';
+  renderLoanReview();
+  if(!dialog.open)dialog.showModal();
+}
+function renderLoanReview(){
+  const history=reviewMode==='history';
+  const query=norm($('reviewSearch').value),day=$('reviewDay').value;
+  const source=history?auditHistory():loanReviewRows(reviewMode==='overdue');
+  reviewData=source.filter(r=>(!day||dkey(new Date(r.time))===day)&&norm([r.name,r.maKH,r.contract,r.action,r.detail].join(' ')).includes(query));
+  const count=new Set(reviewData.map(r=>r.contract)).size;
+  const total=reviewData.reduce((n,r)=>n+Number(r.amount||0),0);
+  $('reviewCaption').textContent=history?'Trên máy này · 90 ngày gần nhất · tối đa 2.000 sự kiện':
+    (state.reportName||'LN80')+' · '+reportTime(state.reportMs)+' · Toàn bộ cán bộ';
+  $('reviewCount').textContent=history?reviewData.length+' sự kiện':count+' LD · '+reviewData.length+' khoản gốc/lãi · '+money(total);
+  $('reviewList').innerHTML=reviewData.map((r,i)=>`<article>
+    <div><strong>${html(r.name||r.action)}</strong> <small>${html([r.maKH,r.contract].filter(Boolean).join(' · '))}</small></div>
+    <div>${r.time?html(reportTime(r.time))+' · ':''}${r.name?html(r.action):''}</div>
+    <small>${html(r.detail||'')}</small>
+    <div><b>${r.amount!=null?money(r.amount):''}</b>
+    ${r.restore?'<button class="btn" data-restore="'+i+'">Khôi phục khoản này</button>':''}</div></article>`).join('')||
+    '<p>'+(!state.loans.length&&!history?'Chưa có dữ liệu vay.':query||day?'Không có kết quả phù hợp.':history?'Chưa có hoạt động được ghi.':reviewMode==='diff'?'Không phát hiện khoản bị ẩn hoặc mâu thuẫn trong phạm vi quá hạn và 7 ngày tới.':'LN80 không có số tiền quá hạn.')+'</p>';
+}
+function refreshLoanAlerts(){
+  const badge=$('reviewBadge');
+  if(!badge)return;
+  const count=loanReviewRows(false).length;
+  badge.textContent=count?' ('+count+')':'';
+  if($('loanReview').open)renderLoanReview();
+}
+$('reviewList').onclick=event=>{
+  const button=event.target.closest('[data-restore]');
+  if(!button)return;
+  const key=reviewData[Number(button.dataset.restore)]?.restore;
+  if(key)restorePaidItem('loan',key);
+};
+$('reviewExport').onclick=()=>xlsxDownload('QLKH_'+reviewMode+'_'+dkey(todayDate())+'.xlsx',
+  ['Thời điểm','Mã KH','Khách hàng','LD','Trạng thái','Chi tiết','Số tiền'],
+  reviewData.map(r=>[r.time?reportTime(r.time):'',r.maKH||'',r.name||'',r.contract||'',r.action,r.detail,r.amount??'']),'QLKH');
+
 function openPaidLog(){switchTab('paidlog')}
 function paidLogRawRows(){const s=paidStore(), out=[]; Object.entries(s.loan||{}).forEach(([key,v])=>{if(isActivePaidEntry(v))out.push({scope:'loan',key,...(v||{})})}); Object.entries(s.deposit||{}).forEach(([key,v])=>{if(isActivePaidEntry(v))out.push({scope:'deposit',key,...(v||{})})}); Object.entries(s.today||{}).forEach(([key,v])=>{if(isActivePaidEntry(v))out.push({scope:'today',key,...(v||{})})}); Object.entries(s.birthday||{}).forEach(([key,v])=>{if(isActivePaidEntry(v))out.push({scope:'birthday',key,...(v||{})})}); return out.sort((a,b)=>String(b.at||'').localeCompare(String(a.at||''))) }
 function paidLogGroupKey(r){
@@ -2980,7 +3164,7 @@ function scheduleTabRender(tab){
   clearTimeout(tabRenderTimers[t]);
   tabRenderTimers[t]=setTimeout(()=>{if(t===currentTab)renderByTab(t)},180);
 }
-function renderAll(){syncTodayPaidToLoans();invalidateActionCache();renderTopMetrics();renderActiveTab();setSaveStatus()}
+function renderAll(){syncTodayPaidToLoans();refreshLoanAlerts();invalidateActionCache();renderTopMetrics();renderActiveTab();setSaveStatus()}
 function switchTab(tab,btn){
   currentTab=TABS.includes(tab)?tab:'today';
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===currentTab));
@@ -2992,6 +3176,7 @@ function switchTab(tab,btn){
   requestAnimationFrame(updateCustomerFloatingScroll);
 }
 function showDashboard(preferredTab){
+  refreshLoanAlerts();
   $('uploadSection').style.display='none';$('dashboard').style.display='block';
   // Phải tạo xong danh sách CBTD trước rồi mới khôi phục bộ lọc đã lưu.
   // Bản V85 khôi phục quá sớm nên localStorage còn giá trị nhưng select vẫn quay về mặc định.
@@ -3022,8 +3207,8 @@ function handleFile(input){
       const wb=await XLSX.read(e.target.result,{type:'array',cellDates:false});
       let cloudReady=false,cloudError='';
       try{cloudReady=await ensureCloudForExcelUpload()}catch(err){cloudError=String(err&&err.message||err);console.warn('Không kết nối được Firebase trước khi đọc file',err)}
-      const out=loadWorkbook(wb);
-      setMeta(f.name);
+      const out=loadWorkbook(wb,f.name);
+      setMeta(f.name,undefined,{reportMs:state.reportMs});
       resetUIStateForNewFile();
       await flushDataSnapshot('hoàn tất upload Excel');
       let manifest=null;
@@ -3032,6 +3217,8 @@ function handleFile(input){
       }else if(!cloudError)cloudError='Firebase chưa kết nối';
       showDashboard('today');
       alert(`Đã đọc và tự lưu file: ${f.name}
+- LN80: ${reportTime(state.reportMs)}
+- Khoản gốc/lãi cần đối chiếu: ${loanReviewRows(false).length}
 - Vay: ${out.loans.length}
 - KH: ${out.customers.length}
 - Tiền gửi: ${out.deposits.length}
@@ -3044,6 +3231,7 @@ Máy khác dùng cùng mã đồng bộ sẽ tự tải dữ liệu gốc từ F
 Map sheet:
 ${out.map.join('\n')}`)
     }catch(err){
+      auditWrite([{action:'Lỗi nhập Excel',detail:f.name+' · '+err.message}]);
       console.error(err);
       alert('Không đọc được file: '+(err&&err.message?err.message:err))
     }
@@ -3051,7 +3239,7 @@ ${out.map.join('\n')}`)
   reader.readAsArrayBuffer(f)
 }
 async function openSavedDashboard(){if(await loadDataAsync())showDashboard(restoreUIState());else alert('Chưa có dữ liệu đã lưu trên trình duyệt này. Sếp hãy upload file Excel tổng hợp trước.')}
-async function clearAllData(){if(!confirm('Xóa toàn bộ dữ liệu đã lưu trên trình duyệt này, bộ lọc, sổ quá hạn và sổ đã thanh toán/đã xử lý? Dữ liệu trên Firebase không bị xóa.'))return; [DATA_KEY,PAID_KEY,NOTE_KEY,OVERDUE_KEY,META_KEY,UI_KEY,LAST_SAVE_KEY,CBTD_PREF_KEY,CLOUD_DATASET_KEY,'qlkh_v24_current_tab','qlkh_v42_current_tab'].forEach(k=>storageRemove(k)); perf.overdueCache=null; await idbDelete(DATA_KEY); setState({}); $('dashboard').style.display='none'; $('uploadSection').style.display='block'; updateHeader(); alert('Đã xóa dữ liệu trên trình duyệt này. Nếu vẫn kết nối cùng mã Firebase, dữ liệu gốc có thể được tải lại từ cloud.')} 
+async function clearAllData(){if(!confirm('Xóa toàn bộ dữ liệu đã lưu trên trình duyệt này, bộ lọc, sổ quá hạn và sổ đã thanh toán/đã xử lý? Dữ liệu trên Firebase không bị xóa.'))return; [DATA_KEY,PAID_KEY,NOTE_KEY,OVERDUE_KEY,META_KEY,UI_KEY,LAST_SAVE_KEY,CBTD_PREF_KEY,CLOUD_DATASET_KEY,AUDIT_KEY,'qlkh_v24_current_tab','qlkh_v42_current_tab'].forEach(k=>storageRemove(k)); perf.overdueCache=null; await idbDelete(DATA_KEY); setState({}); $('dashboard').style.display='none'; $('uploadSection').style.display='block'; updateHeader(); alert('Đã xóa dữ liệu trên trình duyệt này. Nếu vẫn kết nối cùng mã Firebase, dữ liệu gốc có thể được tải lại từ cloud.')} 
 
 // ===== 11. KÉO THẢ FILE =====
 function setupDrop(){const dz=$('dropzone'); if(!dz||dz.dataset.dropReady)return; dz.dataset.dropReady='1'; ['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='var(--blue)'})); ['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='var(--border)'})); dz.addEventListener('drop',e=>{const files=e.dataTransfer&&e.dataTransfer.files; if(files&&files[0]){const input=$('fileIn'); Object.defineProperty(input,'files',{value:files,configurable:true}); handleFile(input)}})}
@@ -3208,10 +3396,14 @@ function setCloudDatasetMeta(value){if(value&&value.id)storageSet(CLOUD_DATASET_
 function cloudDatasetMs(value){return Number((value&&value.uploadedAtMs)||Date.parse((value&&value.uploadedAt)||0)||0)}
 function mergeCloudDatasetLatest(remote,local){
   if(!remote||!remote.id)return local&&local.id?local:null;
+  if(local?.id&&local.reportMs&&remote.reportMs&&local.reportMs!==remote.reportMs)return local.reportMs>remote.reportMs?local:remote;
   return local&&local.id&&cloudDatasetMs(local)>cloudDatasetMs(remote)?local:remote;
 }
 function isOlderCloudLoanDataset(manifest){
-  const current=meta();
+  const current={...meta()};
+  if(typeof state!=='undefined'&&state.reportMs)current.reportMs=state.reportMs;
+  if(current.reportMs&&manifest.reportMs&&current.reportMs!==manifest.reportMs)return current.reportMs>manifest.reportMs;
+  if(current.reportMs&&!manifest.reportMs)return true;
   return current.datasetId!==manifest.id&&cloudDatasetMs(manifest)<cloudDatasetMs(current);
 }
 function cloudBaseDataFrom(source){
@@ -3285,7 +3477,7 @@ async function cloudUploadDataset(source,fileName){
       });
       parts.push({kind,rowCount:counts[kind],chunkCount:payloads.length,docIds});
     }
-    const manifest={id:datasetId,schema:CLOUD_DATASET_SCHEMA,fileName:String(fileName||meta().fileName||'Dữ liệu Excel'),uploadedAt,uploadedAtMs:nowMs,totalRows:cloudDatasetTotalRows(base),counts,parts,storageDocId:cloudDatasetStorageDocId(datasetId),source:'excel_normalized'};
+    const manifest={id:datasetId,reportMs:state.reportMs||0,schema:CLOUD_DATASET_SCHEMA,fileName:String(fileName||meta().fileName||'Dữ liệu Excel'),uploadedAt,uploadedAtMs:nowMs,totalRows:cloudDatasetTotalRows(base),counts,parts,storageDocId:cloudDatasetStorageDocId(datasetId),source:'excel_normalized'};
     writes.push({ref:cloudSharedDocRef(manifest.storageDocId),data:{type:'qlkhDatasetManifest',...manifest}});
     stagedRefs=writes.map(item=>item.ref);
     for(let i=0;i<writes.length;i+=CLOUD_BATCH_MAX_WRITES){
@@ -3294,11 +3486,13 @@ async function cloudUploadDataset(source,fileName){
     }
     let oldManifest=cloudDatasetMeta(),remote=null;
     try{const snap=await mods.getDoc(cloudState.docRef);if(snap.exists()){remote=snap.data();oldManifest=remote.dataset||oldManifest}}catch(e){console.warn('Không đọc được manifest cũ trước khi thay dữ liệu',e)}
+    if(remote?.dataset?.reportMs>manifest.reportMs)throw Error('Firebase có LN80 mới hơn. Hãy tải lại báo cáo mới.');
     let rootPayload=mergeCloudPayloadLatest(remote||{},cloudPayload());
     rootPayload.dataset=manifest;rootPayload.updatedAt=uploadedAt;rootPayload.updatedAtMs=nowMs;rootPayload.clientId=cloudState.clientId||cloudClientId();
     await mods.setDoc(cloudState.docRef,rootPayload);
     activated=true;
-    setCloudDatasetMeta(manifest);setMeta(manifest.fileName,manifest.uploadedAt,{datasetId:manifest.id,source:'Firebase + Excel'});
+    auditWrite([{action:'Đã lưu Excel lên Firebase',detail:manifest.fileName}]);
+    setCloudDatasetMeta(manifest);setMeta(manifest.fileName,manifest.uploadedAt,{datasetId:manifest.id,reportMs:manifest.reportMs||0,source:'Firebase + Excel'});
     cloudState.lastWriteMs=nowMs;cloudState.lastRemoteMs=Math.max(cloudState.lastRemoteMs,nowMs);cloudState.dirty=false;cloudState.lastPayloadJSON=cloudStatePayloadJSON(rootPayload);
     if(oldManifest&&oldManifest.id&&oldManifest.id!==manifest.id){try{await cloudDeleteDataset(oldManifest)}catch(e){console.warn('Bộ dữ liệu mới đã hoạt động nhưng chưa dọn được bản cũ',e)}}
     setCloudStatus('ok',cloudCompact('☁ Firebase: đã lưu toàn bộ Excel',true,manifest.totalRows+' dòng'));
@@ -3343,8 +3537,10 @@ async function cloudLoadDataset(manifest,source,force){
   cloudState.datasetPromise=(async()=>{
     const base=await cloudFetchDataset(manifest);
     if(isOlderCloudLoanDataset(manifest))return false;
-    setState({...base,customerNotes:notesStore()});
-    setCloudDatasetMeta(manifest);setMeta(manifest.fileName,manifest.uploadedAt,{datasetId:manifest.id,source:'Firebase'});
+    const previous=state.loans;
+    setState({...base,reportName:manifest.fileName,reportMs:manifest.reportMs,customerNotes:notesStore()});
+    auditImport(previous,'Đồng bộ Excel từ Firebase');
+    setCloudDatasetMeta(manifest);setMeta(manifest.fileName,manifest.uploadedAt,{datasetId:manifest.id,reportMs:manifest.reportMs||0,source:'Firebase'});
     perf.snapshotDirty=true;await flushDataSnapshot('tải dữ liệu gốc từ Firebase');
     cloudState.lastPayloadJSON=cloudStatePayloadJSON(cloudPayload());
     showDashboard(restoreUIState());
@@ -3426,6 +3622,7 @@ function applyCloudPayload(data,source){
     if(isCloudInputActive()){deferCloudPayload(data);return false;}
   }
   const parseObj=(jsonStr, fallback)=>{if(typeof jsonStr==='string'){try{return JSON.parse(jsonStr)}catch(e){}}return fallback&&typeof fallback==='object'?fallback:{}};
+  const beforePayments={...paidStore().loan};
   const paidObj=parseObj(data.paidJSON, data.paid);
   const notesObj=parseObj(data.notesJSON, data.notes);
   const overdueObj=parseObj(data.overdueTrackerJSON, data.overdueTracker);
@@ -3439,7 +3636,9 @@ function applyCloudPayload(data,source){
   captureScheduledDueLedger(state.loans,false);
   saveData({reason:'đồng bộ cloud'});
   if(uiObj&&typeof uiObj==='object')storageSet(UI_KEY,{...collectUIState(),...uiObj});
-  syncTodayPaidToLoans();renderTopMetrics();renderActiveTab();updateHeader();
+  syncTodayPaidToLoans();
+  auditPayments(beforePayments,paidStore().loan,'Firebase');
+  refreshLoanAlerts();renderTopMetrics();renderActiveTab();updateHeader();
   cloudState.lastPullAt=data.updatedAt||new Date().toISOString();
   cloudState.lastRemoteMs=cloudPayloadMs(data)||Date.now();
   cloudState.lastPayloadJSON=cloudStatePayloadJSON(cloudPayload());
@@ -3631,7 +3830,7 @@ function todayActionPriority(days,type,extra){
 }
 function loanTodayActionRows(){
   return todayBaseRows().map(r=>{
-    const p=r.overdueUnknown?{rank:0,label:'🔴 Nhập ngày QH',cls:'badge-red'}:todayActionPriority(r.minDays,'loan');
+    const p=r.overdueUnknown?{rank:0,label:'🔴 Quá hạn · nhập ngày',cls:'badge-red'}:todayActionPriority(r.minDays,'loan');
     return {type:'loan',key:r.key,maKH:r.maKH||'',name:r.name||'',phone:r.phone||'',cbtd:r.cbtd||'Chưa phân công',dueDate:r.dueDate,minDays:r.minDays,amount:r.total||0,priorityRank:p.rank,priorityLabel:p.label,priorityCls:p.cls,kindLabel:'💳 Vay đến hạn',detail:`${(r.contracts||[]).length} HĐ · Gốc ${moneyShort(r.principal||0)} · Lãi ${moneyShort(r.interest||0)}`,actionText:r.overdueUnknown?'Mở Sổ theo dõi quá hạn và nhập số ngày ban đầu':(r.minDays<0?'Gọi/nhắn thu ngay khoản quá hạn':(r.minDays===0?'Nhắc khách nộp hôm nay':'Nhắc trước hạn, chốt thời gian nộp')),searchText:`vay den han qua han thu no ${r.maKH} ${r.name} ${r.phone} ${r.cbtd} ${(r.contracts||[]).join(' ')}`,raw:r};
   });
 }
@@ -3797,7 +3996,7 @@ function renderToday(){
 function exportToday(){const rows=applyToday(); xlsxDownload('tab_1_cong_viec_hom_nay.xlsx',['Loại việc','Ưu tiên','Mã KH','Khách hàng','SĐT','CBTD/phụ trách','Ngày cần xử lý','Còn/quá hạn','Số tiền','Chi tiết','Gợi ý hành động'],rows.map(x=>[x.kindLabel,x.priorityLabel,x.maKH,x.name,x.phone,x.cbtd,fmtDate(x.dueDate),dayText(x.minDays),x.amount||0,x.detail||'',x.actionText||'']),'Tab 1')}
 
 function performanceHealth(){return {version:VERSION,data:{loans:state.loans.length,customers:state.customers.length,deposits:state.deposits.length,creditCards:state.creditCards.length,renewals:state.renewals.length,insurances:state.insurances.length},cache:{dataEpoch:perf.dataEpoch,paidEpoch:perf.paidEpoch,customerByMa:perf.customerByMa.size,customerByName:perf.customerByName.size,todayCached:!!perf.todayCache},storage:{fullDataInLocalStorage:!!localStorage.getItem(DATA_KEY),indexedDB:true},cloud:{ready:cloudState.ready,authenticated:cloudAuthValid(cloudState.authUser)},tab:currentTab}}
-Object.assign(window,{openUpload,handleFile,openSavedDashboard,clearAllData,clearPaid,setLoanKeysPaid,setPrincipalPaid,setPaid,setTodayPaid,setTodayActionDone,setTodayQuickFilter,showMoreToday,scrollTodayToTable,copyTodayAction,copyAmount,syncTodayPaidToLoans,openPaidLog,renderPaidLog,restorePaidItem,clearPaidByMonth,exportPaidLog,openOverdueLedger,renderOverdueLedger,updateOverdueDays,updateOverdueWorkflowStatus,setOverduePaid,applyGlobalCBTDFilter,clearGlobalCBTDFilter,switchTab,scheduleTabRender,copyBirthday,setBirthdayDone,clearBirthdayDoneThisWeek,copyToday,exportToday,exportPrincipal,exportDue7,exportCredit,exportDeposit,exportCustomer,exportRenewal,exportInsurance,exportSummary,renderToday,renderPrincipal,renderDue7,renderCredit,showMoreCredit,resetDepositLimit,showMoreDeposit,renderDeposit,setDepositGroupPaid,toggleDepositGroup,renderCustomer,renderRenewal,renderInsurance,resetInsuranceLimit,showMoreInsurance,showSummaryDetail,addCustomerRow,updateCustomer,deleteCustomer,toggleCustomerContracts,customerRowClick,addRenewalRow,updateRenewal,deleteRenewal,manualSaveAll,saveAll,connectFirebase,cloudSaveNow,cloudPullNow,disconnectFirebase,setSyncCode,cloudLogin,cloudUseOffline,openCloudLogin,cloudLogout,toggleCloudAuth,performanceHealth});
+Object.assign(window,{openLoanReview,renderLoanReview,openUpload,handleFile,openSavedDashboard,clearAllData,clearPaid,setLoanKeysPaid,setPrincipalPaid,setPaid,setTodayPaid,setTodayActionDone,setTodayQuickFilter,showMoreToday,scrollTodayToTable,copyTodayAction,copyAmount,syncTodayPaidToLoans,openPaidLog,renderPaidLog,restorePaidItem,clearPaidByMonth,exportPaidLog,openOverdueLedger,renderOverdueLedger,updateOverdueDays,updateOverdueWorkflowStatus,setOverduePaid,applyGlobalCBTDFilter,clearGlobalCBTDFilter,switchTab,scheduleTabRender,copyBirthday,setBirthdayDone,clearBirthdayDoneThisWeek,copyToday,exportToday,exportPrincipal,exportDue7,exportCredit,exportDeposit,exportCustomer,exportRenewal,exportInsurance,exportSummary,renderToday,renderPrincipal,renderDue7,renderCredit,showMoreCredit,resetDepositLimit,showMoreDeposit,renderDeposit,setDepositGroupPaid,toggleDepositGroup,renderCustomer,renderRenewal,renderInsurance,resetInsuranceLimit,showMoreInsurance,showSummaryDetail,addCustomerRow,updateCustomer,deleteCustomer,toggleCustomerContracts,customerRowClick,addRenewalRow,updateRenewal,deleteRenewal,manualSaveAll,saveAll,connectFirebase,cloudSaveNow,cloudPullNow,disconnectFirebase,setSyncCode,cloudLogin,cloudUseOffline,openCloudLogin,cloudLogout,toggleCloudAuth,performanceHealth});
 function boot(){dateGuardSelfTest();updateHeader();setupDrop();loadDataAsync().then(ok=>{cleanPrincipalSpreadPaidStore(paidStore());if(ok)showDashboard();else setSaveStatus('Chưa có dữ liệu đã lưu. Sếp upload file mới, web sẽ tự lưu lại.'); maybeAutoConnectFirebase();})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else setTimeout(boot,0);
 })();
