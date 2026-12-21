@@ -2404,7 +2404,7 @@ function overduePaymentConflict(key){
   const paidMs=Date.parse(receipt?.at||e.paidAt||legacy?.at||'');
   return Number.isFinite(paidMs)&&paidMs<state.reportMs;
 }
-function loanReviewRows(overdueOnly){
+function loanReviewRows(overdueOnly,full=false){
   const visible=new Set(todayBaseRows().flatMap(row=>row.loanKeys));
   const result=[];
   for(const row of state.loans){
@@ -2414,7 +2414,7 @@ function loanReviewRows(overdueOnly){
       if(overdueOnly&&!overdue)continue;
       const hidden=!visible.has(c.key);
       const conflict=overdue&&overduePaymentConflict(c.key);
-      if(!overdueOnly&&!hidden&&!conflict)continue;
+      if(!full&&!overdueOnly&&!hidden&&!conflict)continue;
       const entry=overdueTrackerStore()[c.key];
       const receipt=latestLoanPaidEntry(paidStore().loan,c.key,row);
       const paid=isActivePaidEntry(receipt)||isOverdueTrackerPaidKey(c.key);
@@ -2425,6 +2425,15 @@ function loanReviewRows(overdueOnly){
       if(overdue&&c.days===null)detail.push('Chưa nhập ngày QH');
       if(paid||conflict)detail.push('Tích lúc '+reportTime(Date.parse(receipt?.at||entry?.paidAt||'')));
       const item=auditItem(row,action,detail.join(' · '),c.amount);
+      item.cbtd=row.cbtd||'Chưa phân công';
+      item.key=c.key;
+      item.hidden=hidden;
+      if(full){
+        const origin=isActivePaidEntry(receipt)?'Sổ đã xử lý':'Sổ quá hạn';
+        if(hidden&&paid)item.action='Đang ẩn · '+origin;
+        if(!hidden&&!conflict)item.action='Có trong danh sách trước khi tìm kiếm';
+        item.detail+=' · '+item.cbtd;
+      }
       item.restore=hidden&&paid?c.key:'';
       result.push(item);
     }
@@ -2439,9 +2448,9 @@ function openLoanReview(mode){
   }
   if(mode==='ledger')mode='history';
   reviewMode=mode;
-  traceLoan('Mở đối chiếu',mode==='diff'?'Chênh lệch':mode==='overdue'?'Quá hạn':'Lịch sử LD');
+  traceLoan('Mở đối chiếu',mode==='excel'?'Excel 7 ngày':mode==='diff'?'Chênh lệch':mode==='overdue'?'Quá hạn':'Lịch sử LD');
   const dialog=$('loanReview');
-  $('reviewTitle').textContent={history:'Lịch sử khoản vay',diff:'Kiểm tra chênh lệch',overdue:'Rà soát quá hạn'}[mode];
+  $('reviewTitle').textContent={excel:'Đối chiếu Excel · Quá hạn và 7 ngày tới',history:'Lịch sử khoản vay',diff:'Kiểm tra chênh lệch',overdue:'Rà soát quá hạn'}[mode];
   $('reviewSearch').value='';
   $('reviewDay').value='';
   $('reviewDay').hidden=mode!=='history';
@@ -2451,13 +2460,26 @@ function openLoanReview(mode){
 function renderLoanReview(){
   const history=reviewMode==='history';
   const query=norm($('reviewSearch').value),day=$('reviewDay').value;
-  const source=history?auditHistory():loanReviewRows(reviewMode==='overdue');
-  reviewData=source.filter(r=>(!day||dkey(new Date(r.time))===day)&&norm([r.name,r.maKH,r.contract,r.action,r.detail].join(' ')).includes(query));
+  const excel=reviewMode==='excel', officer=excel?officerFilterValue('todayCBTD'):'';
+  const source=history?auditHistory():loanReviewRows(reviewMode==='overdue',excel);
+  if(excel){
+    for(const r of source)if(officer&&!sameOfficerName(r.cbtd,officer))r.action+=' · Ngoài CBTD đang chọn';
+    const score=r=>(officer&&!sameOfficerName(r.cbtd,officer)?2:0)+(r.hidden?0:1);
+    source.sort((a,b)=>score(a)-score(b));
+  }
+  reviewData=source.filter(r=>(!day||dkey(new Date(r.time))===day)&&norm([r.name,r.maKH,r.contract,r.action,r.detail,r.cbtd].join(' ')).includes(query));
   const count=new Set(reviewData.map(r=>r.contract)).size;
   const total=reviewData.reduce((n,r)=>n+Number(r.amount||0),0);
   $('reviewCaption').textContent=history?'Trên máy này · 90 ngày gần nhất · tối đa 2.000 sự kiện':
     (state.reportName||'LN80')+' · '+reportTime(state.reportMs)+' · Toàn bộ cán bộ';
   $('reviewCount').textContent=history?reviewData.length+' sự kiện':count+' LD · '+reviewData.length+' khoản gốc/lãi · '+money(total);
+  if(excel){
+    const scoped=source.filter(r=>!officer||sameOfficerName(r.cbtd,officer));
+    const hidden=scoped.filter(r=>r.hidden);
+    $('reviewCaption').textContent=reportTime(state.reportMs)+' · '+(officer||'Tất cả CBTD')+' · '+scoped.length+' mục gốc/lãi, '+hidden.length+' đang ẩn. Ưu tiên mục ẩn của CBTD đang chọn, sau đó đến CBTD khác.';
+    $('reviewCount').textContent='Toàn bộ kết quả (kể cả đã xử lý) · '+count+' LD · '+reviewData.length+' mục gốc/lãi';
+    traceLoan('Đối chiếu Excel',scoped.length+' mục theo CBTD · '+hidden.filter(r=>r.restore).length+' đã tích · '+hidden.filter(r=>!r.restore).length+' thiếu khác · '+(source.length-scoped.length)+' ngoài CBTD');
+  }
   $('reviewList').innerHTML=reviewData.map((r,i)=>`<article>
     <div><strong>${html(r.name||r.action)}</strong> <small>${html([r.maKH,r.contract].filter(Boolean).join(' · '))}</small></div>
     <div>${r.time?html(reportTime(r.time))+' · ':''}${r.name?html(r.action):''}</div>
@@ -4036,6 +4058,15 @@ function todayActionButtons(x){
   return `<button class="btn" onclick="copyTodayAction('${jsq(x.type)}','${jsq(x.key)}')">📋 Copy</button>`;
 }
 
+let previousLoanView='';
+function loanViewSummary(loan,shown,officer){
+  const search=!!norm($('todaySearch')?.value||'');
+  const counts=[loan.filter(x=>x.priorityRank===0).length,loan.filter(x=>x.minDays===0&&x.priorityRank!==0).length,loan.filter(x=>x.minDays>0&&x.priorityRank!==0).length];
+  const line=loan.length+' nhóm · '+counts[0]+' quá hạn · '+counts[1]+' hôm nay · '+counts[2]+' sắp đến hạn';
+  const detail=line+' · hiện '+shown.filter(x=>x.type==='loan').length+' · CBTD '+(officer?'bật':'tắt')+' · tìm '+(search?'bật':'tắt');
+  if(previousLoanView!==detail){previousLoanView=detail;traceLoan('Bảng vay',detail)}
+  return html(officer||'Tất cả CBTD')+' · '+line+(search?' · Đang tìm kiếm':'');
+}
 function renderTodayOverview(rows){
   const box=$('todayOverview'); if(!box)return;
   const selectedCBTD=officerFilterValue('todayCBTD');
@@ -4053,7 +4084,7 @@ function renderTodayOverview(rows){
   const chip=active&&active!=='all'?`<span class="today-filter-chip">Đang lọc: ${todayTypeLabel(active)}</span>`:'';
   box.innerHTML=`
     <div class="today-overview-head">
-      <div><div class="today-overview-title">📊 Tổng quan nhanh hôm nay ${chip}</div><div class="today-overview-sub">Nhìn nhanh danh mục rồi xử lý ngay bên dưới. Bấm vào từng ô số liệu để lọc bảng công việc.</div></div>
+      <div><div class="today-overview-title">📊 Tổng quan nhanh hôm nay ${chip}</div><div class="today-overview-sub">${loanViewSummary(loan,shown,selectedCBTD)} <button type="button" class="btn" onclick="openLoanReview('excel')">Đối chiếu Excel</button></div></div>
       <div class="today-overview-actions"><button class="btn ${active==='all'?'btn-primary':''}" onclick="setTodayQuickFilter('all')">Tất cả</button><button class="btn" onclick="setTodayQuickFilter('loan')">Vay</button><button class="btn" onclick="setTodayQuickFilter('deposit')">Tiền gửi</button><button class="btn" onclick="setTodayQuickFilter('credit')">Thẻ</button><button class="btn" onclick="setTodayQuickFilter('birthday')">Sinh nhật</button></div>
     </div>
     <div class="today-kpi-grid">
