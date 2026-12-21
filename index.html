@@ -902,6 +902,373 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 </head>
 
 <body>
+<style>
+#diagOpen{border:1px solid #93bad5;background:#e9f5ff;color:#123c60;font-size:12px;padding:7px 11px;border-radius:12px;cursor:pointer}
+#diagPanel{background:#f6f9fc;color:#173958;border:0;border-radius:16px;margin:auto;padding:18px;width:min(860px,94vw);max-height:92vh;box-shadow:0 18px 80px #06274655}
+#diagPanel::backdrop{background:#06274788}
+#diagPanel section{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+#diagPanel strong{font-size:18px;margin-right:auto}
+#diagPanel button,#diagPanel select{background:white;color:#164771;border:1px solid #bed1e0;border-radius:9px;padding:9px;cursor:pointer}
+#diagPanel #diagCopy{background:#075c92;color:white;border-color:#075c92}
+#diagText{width:100%;box-sizing:border-box;height:49vh;border:1px solid #adbed1;border-radius:10px;background:white;color:#122e4b;padding:12px;font:13px/1.55 monospace;resize:vertical;white-space:pre-wrap}
+#diagNote{font-size:13px;line-height:1.5}
+</style>
+<dialog id="diagPanel" aria-labelledby="diagTitle">
+<section><strong id="diagTitle">Nhật ký hệ thống</strong><button id="diagClose">Đóng</button></section>
+<section><select id="diagDevice" aria-label="Thiết bị"><option value="all">Tất cả thiết bị</option></select>
+<select id="diagDays" aria-label="Lịch sử Firebase"><option value="1">Firebase hôm nay</option><option value="7">Firebase 7 ngày</option><option value="30">Firebase 30 ngày</option></select>
+<label><input id="diagErrors" type="checkbox"> Chỉ hiện lỗi</label></section>
+<section><select id="diagName" aria-label="Tên máy này"><option value="">Tự nhận diện máy này</option><option>PC</option><option>Laptop</option><option>iPhone</option><option>iPad</option><option>Android</option></select><div id="diagSync" role="status" style="font-size:13px"></div></section>
+<section><select id="diagRange" aria-label="Khoảng nhật ký"><option value="recent">150 sự kiện gần nhất</option><option value="error">Quanh lỗi gần nhất</option><option value="session">Phiên hiện tại</option><option value="all">Tất cả log đã tải</option></select>
+<button id="diagRefresh">Đồng bộ ngay</button><button id="diagCopy">Sao chép log</button><button id="diagSave">Tải TXT</button></section>
+<textarea id="diagText" readonly spellcheck="false" aria-label="Nội dung nhật ký"></textarea>
+<div id="diagNote" role="status"></div>
+</dialog>
+<script>
+(()=>{
+  'use strict';
+  const byId=id=>document.getElementById(id);
+  const key='qlkh_diagnostics_v1';
+  const version='LN80-sync-20261221.2';
+  const session=Math.random().toString(36).slice(2,9);
+  const modules={main:'Hệ thống',qlkh:'QLKH',chitieu:'Chi tiêu',rate:'Lãi suất',ltv:'LTV',kpisalary:'KPI & Lương',radar:'Lead',tienich:'Tiện ích'};
+  const labels=['Tải/đổi file','Lưu dữ liệu','Sổ đã xử lý','Nhật ký hoạt động','Kiểm tra chênh lệch','Rà soát quá hạn','Khôi phục','Xuất Excel','Tải lại','Đồng bộ','Đăng nhập','Đăng xuất','Xóa dữ liệu','Làm mới','Sao chép','Tính','Lưu','Tìm kiếm','Thêm','Sửa','Xóa','Đóng','Hủy','Xác nhận'];
+  const max=1200;
+  const cutoff=()=>Date.now()-90*86400000;
+  let persisted=true,events=[],timer;
+  try{
+    const saved=JSON.parse(localStorage.getItem(key)||'[]');
+    if(Array.isArray(saved))events=saved.filter(e=>e?.at>=cutoff()).slice(-max);
+  }catch{persisted=false}
+  const dayMs=86400000;
+  const localDay=at=>Math.floor((at+7*3600000)/dayMs);
+  const deviceClass=/iPhone/i.test(navigator.userAgent)?'iPhone':/iPad/i.test(navigator.userAgent)?'iPad':/Android/i.test(navigator.userAgent)?'Android':'Máy tính';
+  let device,scope='',bridge=null,remoteEvents=[],sending=null,reading=null;
+  let retryAfter=0,failures=0,urgentTimer,lastUrgent=0,lastRead=0,serial=0;
+  const deviceKey='qlkh_diag_device_v1';
+  try{
+    device=localStorage.getItem(deviceKey)||Math.random().toString(36).slice(2,10);
+    localStorage.setItem(deviceKey,device);
+    scope=localStorage.getItem('qlkh_diag_scope')||'';
+  }catch{device=session}
+  let alias='';
+  const namesAllowed=['PC','Laptop','iPhone','iPad','Android'];
+  try{
+    const savedName=localStorage.getItem('qlkh_diag_name');
+    if(namesAllowed.includes(savedName))alias=savedName;
+  }catch{}
+  const deviceName=()=>(alias||deviceClass)+' · '+device.slice(-5);
+  byId('diagName').value=alias;
+  byId('diagName').onchange=()=>{
+    alias=namesAllowed.includes(byId('diagName').value)?byId('diagName').value:'';
+    try{localStorage.setItem('qlkh_diag_name',alias)}catch{}
+    record('main','Đặt tên thiết bị',deviceName());
+    status('Tên áp dụng từ sự kiện này');
+    display();
+  };
+  for(const [index,e] of events.entries()){
+    if(!e.id){
+      e.device=device;
+      e.label=deviceName();
+      e.id=[device,e.session,e.at,index].join('-');
+    }
+  }
+  function pending(){
+    return events.filter(e=>e.scope===scope&&e.at>=Date.now()-30*dayMs&&localDay(e.at)>localDay(Date.now())-30&&e.sent!==(e.count||1));
+  }
+  function status(message){
+    byId('diagSync').textContent=deviceName()+' · '+message+' · '+pending().length+' chờ gửi';
+  }
+  function mergeEvents(rows){
+    const unique=new Map();
+    for(const item of rows){
+      if(!item?.id||!Number.isFinite(item.at))continue;
+      const old=unique.get(item.id);
+      if(!old||(old.count||1)<(item.count||1)||
+         ((old.count||1)===(item.count||1)&&((item.sent||0)>(old.sent||0)||(!old.scope&&item.scope)))){
+        unique.set(item.id,item);
+      }
+    }
+    return [...unique.values()].sort((a,b)=>a.at-b.at);
+  }
+  function pack(e){
+    const {id,at,version,device,label,session,module,action,level,detail,count}=e;
+    return {id,at,version,device,label,session,module,action,level,detail:String(detail||'').slice(0,400),count:count||1};
+  }
+  function cloudFailure(error){
+    const code=String(error?.code||'').split('/').pop();
+    const reason=code==='permission-denied'?'Firebase từ chối quyền':code==='resource-exhausted'?'Đã chạm hạn mức':code==='unauthenticated'?'Cần đăng nhập lại':'Chưa kết nối được Firebase';
+    failures++;
+    retryAfter=Date.now()+Math.min(3600000,60000*2**Math.min(failures-1,6));
+    status(reason+' · tự thử lại');
+    record('main','Đồng bộ nhật ký',reason,'WARN');
+  }
+  function attachCloud(next){
+    if(bridge===next)return;
+    bridge=next;
+    remoteEvents=[];lastRead=0;retryAfter=0;failures=0;
+    if(!next){
+      byId('diagText').value='';
+      status('Chỉ trên máy');
+      if(byId('diagPanel').open)display();
+      return;
+    }
+    scope=next.scope;
+    try{localStorage.setItem('qlkh_diag_scope',scope)}catch{}
+    for(const e of events)if(!e.scope)e.scope=scope;
+    flush();
+    status('Đã kết nối Firebase');
+    if(byId('diagPanel').open)refreshRemote(true);
+    else if(pending().some(e=>e.level==='ERROR'||e.session!==session))sendPending();
+  }
+  async function sendPending(manual=false){
+    if(sending)return sending;
+    const target=bridge;
+    if(!target||!navigator.onLine){
+      status(!navigator.onLine?'Ngoại tuyến · lưu tại máy':'Chờ đăng nhập Firebase');
+      return;
+    }
+    if(!manual&&Date.now()<retryAfter)return;
+    const groups=new Map();
+    for(const e of pending()){
+      const day=localDay(e.at);
+      if(!groups.has(day))groups.set(day,[]);
+      groups.get(day).push(pack(e));
+    }
+    if(!groups.size){if(manual)retryAfter=0;return}
+    sending=(async()=>{
+      try{
+        for(const [day,batch] of [...groups].reverse()){
+          if(bridge!==target)return;
+          const latest=await target.save(day,batch);
+          if(bridge!==target)return;
+          const sent=new Map(batch.map(e=>[e.id,e.count]));
+          for(const e of events)if(sent.has(e.id))e.sent=sent.get(e.id);
+          if(byId('diagPanel').open)remoteEvents=mergeEvents(remoteEvents.concat(latest));
+          flush();
+        }
+        failures=retryAfter=0;
+        status('Đã gửi lúc '+new Date().toLocaleTimeString('vi-VN'));
+      }catch(error){if(bridge===target)cloudFailure(error)}
+    })();
+    try{await sending}finally{sending=null}
+  }
+  function urgent(){
+    if(urgentTimer||!bridge||!navigator.onLine)return;
+    urgentTimer=setTimeout(()=>{
+      urgentTimer=null;lastUrgent=Date.now();sendPending();
+    },Math.max(1200,lastUrgent+30000-Date.now()));
+  }
+  async function refreshRemote(force=false){
+    if(reading)return reading;
+    if(!bridge||!navigator.onLine){status(navigator.onLine?'Chờ đăng nhập Firebase':'Ngoại tuyến');return}
+    if(!force&&Date.now()-lastRead<60000)return;
+    if(!force&&Date.now()<retryAfter)return;
+    const target=bridge;
+    const days=Number(byId('diagDays').value)||1;
+    reading=(async()=>{
+      try{
+        status('Đang đồng bộ');
+        await sendPending(force);
+        if(bridge!==target||retryAfter>Date.now())return;
+        const fetched=[];
+        const today=localDay(Date.now());
+        for(let day=today;day>today-days;day--){
+          if(bridge!==target)return;
+          fetched.push(...await target.read(day));
+        }
+        if(bridge!==target)return;
+        remoteEvents=mergeEvents(fetched);
+        lastRead=Date.now();
+        failures=retryAfter=0;
+        status('Đã tải '+days+' ngày · '+new Date().toLocaleTimeString('vi-VN'));
+        display();
+      }catch(error){if(bridge===target)cloudFailure(error)}
+    })();
+    try{await reading}finally{reading=null}
+  }
+  function updateDevices(all){
+    const pick=byId('diagDevice'),selected=pick.value;
+    const names=new Map([[device,deviceName()+' (máy này)']]);
+    for(const e of all)if(e.device&&e.device!==device)names.set(e.device,e.label);
+    pick.replaceChildren(new Option('Tất cả thiết bị','all'));
+    for(const [id,name] of names)pick.add(new Option(name,id));
+    pick.value=names.has(selected)?selected:'all';
+  }
+  byId('diagDevice').onchange=display;
+  byId('diagErrors').onchange=display;
+  byId('diagDays').onchange=async()=>{
+    if(reading)await reading;
+    await refreshRemote(true);
+  };
+  setInterval(()=>{if(!document.hidden&&bridge&&pending().length)sendPending()},300000);
+  addEventListener('online',()=>{retryAfter=0;queueMicrotask(()=>sendPending())});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){if(bridge&&pending().length)sendPending()}
+    else if(bridge&&pending().some(e=>e.at<Date.now()-300000))sendPending();
+  });
+
+  function flush(){
+    clearTimeout(timer);
+    // Two tabs may append to the same device history before either one closes.
+    try{
+      const previous=JSON.parse(localStorage.getItem(key)||'[]');
+      if(Array.isArray(previous)){
+        const saved=previous.filter(e=>e?.id&&e.at>=cutoff());
+        events=mergeEvents(saved.concat(events)).slice(-max);
+      }
+    }catch{}
+    try{localStorage.setItem(key,JSON.stringify(events));persisted=true}catch{persisted=false}
+  }
+  function record(module,action,detail='',level='INFO'){
+    const at=Date.now(),last=events.at(-1);
+    if(last&&last.session===session&&last.module===module&&last.action===action&&last.detail===detail&&last.level===level&&at-last.at<1500){
+      last.count=(last.count||1)+1;
+    }else{
+      events.push({at,module,action,detail,level,session,version,device,label:deviceName(),scope,
+        id:device+'-'+session+'-'+(++serial)});
+      if(events.length>max)events.shift();
+    }
+    if(level==='ERROR'){flush();urgent()}
+    else{clearTimeout(timer);timer=setTimeout(flush,350)}
+  }
+  // Only known technical signatures and code locations are retained.
+  function fault(module,action,error,line,column,level='ERROR'){
+    const text=String(error?.message||error||'');
+    const category=text.match(/permission-denied|unauthenticated|failed-precondition|quota-exceeded|resource-exhausted|offline|network-request-failed|failed to fetch|networkerror|invalid-argument|unavailable|deadline-exceeded|not-found|aborted|already-exists|timeout|quotaexceedederror|cannot read properties of (?:undefined|null)|is not defined|is not a function|maximum call stack size exceeded|unexpected token|loading chunk|indexeddb|firebase|gzip|ln80|xlsx|jszip|checksum|manifest|không khớp|không đọc được|không tải được|quá lớn|bộ nhớ đầy|chưa kết nối|lỗi mạng/i);
+    const kind=String(error?.name||'').match(/^(TypeError|ReferenceError|RangeError|SyntaxError|Error|DOMException|FirebaseError|QuotaExceededError|SecurityError|AbortError|NetworkError)$/);
+    const frames=String(error?.stack||'').split('\n').slice(1).map(s=>{
+      const pos=s.match(/:(\d+):(\d+)\)?$/);
+      const fn=s.match(/(?:at (?:async )?|^)([a-zA-Z_$][\w$.]{1,65})(?: |@)/);
+      return pos?(fn?.[1]||'js')+':'+pos[1]+':'+pos[2]:'';
+    }).filter(Boolean).slice(0,5);
+    const symbol=text.match(/^([a-zA-Z_$][a-zA-Z_$.]{1,50}) is (?:not defined|not a function)$/)?.[1];
+    const info=[kind?.[0],symbol,category?.[0],line?'dòng '+Number(line)+':'+Number(column||0):'',...frames].filter(Boolean);
+    record(module,action,info.join(' · ')||'Thiếu thông tin lỗi',level);
+  }
+  function install(w,module){
+    if(w.__qlkhDiagInstalled)return;
+    w.__qlkhDiagInstalled=true;
+    w.addEventListener('error',e=>{
+      if(e.target!==w&&e.target?.tagName){
+        if(['LINK','SCRIPT','IMG','IFRAME'].includes(e.target.tagName))record(module,'Lỗi tải tài nguyên',e.target.tagName,'ERROR');
+        return;
+      }
+      fault(module,'Lỗi JavaScript',e.error||e.message,e.lineno,e.colno);
+    },true);
+    w.addEventListener('unhandledrejection',e=>fault(module,'Promise bị từ chối',e.reason));
+    for(const method of ['error','warn']){
+      const original=w.console[method].bind(w.console);
+      w.console[method]=(...args)=>{
+        original(...args);
+        const error=args.find(a=>a?.stack)||args.find(a=>typeof a==='string');
+        fault(module,'console.'+method,error,0,0,method==='error'?'ERROR':'WARN');
+      };
+    }
+    const fetchOriginal=w.fetch?.bind(w);
+    if(fetchOriginal)w.fetch=async(...args)=>{
+      const start=Date.now();
+      const url=String(args[0]?.url||args[0]||'');
+      const service=/firestore|firebase|googleapis/.test(url)?'Firebase':/github/i.test(url)?'GitHub':'HTTP';
+      const tag=module==='main'&&byId('panel-radar')?.classList.contains('active')?'radar':module;
+      try{
+        const response=await fetchOriginal(...args);
+        if(!response.ok||Date.now()-start>5000)record(tag,service,'HTTP '+response.status+' · '+(Date.now()-start)+' ms',response.ok?'WARN':'ERROR');
+        return response;
+      }catch(e){fault(tag,service+' · lỗi kết nối',e);throw e}
+    };
+    if(module!=='main'&&w.alert){
+      const nativeAlert=w.alert.bind(w);
+      w.alert=message=>{
+        if(/lỗi|không thể|không đọc|thất bại|chưa kết nối/i.test(String(message)))fault(module,'Thông báo lỗi',message);
+        else record(module,'Hiển thị thông báo');
+        return nativeAlert(message);
+      };
+    }
+    w.document.addEventListener('click',e=>{
+      const button=e.target.closest?.('button,[role=button],a[download]');
+      if(!button||button.closest('#diagPanel'))return;
+      const text=button.textContent||'';
+      const name=labels.find(label=>text.includes(label));
+      const handler=button.getAttribute('onclick')?.match(/^\s*([A-Za-z_$][\w$]{1,55})\(/)?.[1];
+      const section=module==='main'&&button.closest('#panel-radar')?'radar':module;
+      const index=Array.from(w.document.querySelectorAll('button,[role=button],a[download]')).indexOf(button);
+      record(section,'Bấm nút',[name,handler,'#'+(index+1)].filter(Boolean).join(' · '));
+    },true);
+    w.document.addEventListener('change',e=>{
+      const t=e.target;
+      if(t.closest?.('#diagPanel')||!['INPUT','SELECT','TEXTAREA'].includes(t.tagName)||t.type==='password')return;
+      const type=t.type==='file'?'Chọn tệp':t.type==='checkbox'?(t.checked?'Đánh dấu':'Bỏ đánh dấu'):'Thay đổi trường';
+      const handler=t.getAttribute('onchange')?.match(/^\s*([A-Za-z_$][\w$]{1,55})\(/)?.[1];
+      record(module,type,[t.tagName,handler].filter(Boolean).join(' · '));
+    },true);
+    w.addEventListener('load',()=>record(module,'Đã tải giao diện'));
+  }
+  function display(){
+    flush();
+    const range=byId('diagRange').value;
+    const local=events.filter(e=>e.at>=cutoff()&&(!e.scope||e.scope===scope));
+    const all=mergeEvents(local.concat(remoteEvents));
+    updateDevices(all);
+    const chosen=byId('diagDevice').value;
+    const recent=all.filter(e=>(chosen==='all'||chosen===e.device)&&(!byId('diagErrors').checked||e.level==='ERROR'));
+    const lastError=recent.map(e=>e.level).lastIndexOf('ERROR');
+    let selected=recent.slice(-150);
+    if(range==='session')selected=recent.filter(e=>e.session===session);
+    if(range==='all')selected=recent;
+    if(range==='error'&&lastError>=0)selected=recent.slice(Math.max(0,lastError-50),lastError+16);
+    const browser=navigator.userAgent.match(/(?:Edg|Chrome|Firefox|Version)\/[\d.]+/g)?.join(' ')||'Web';
+    let health='';
+    try{
+      const h=byId('qlkhFrame')?.contentWindow?.performanceHealth?.();
+      if(h)health='QLKH · '+h.tab+' · '+h.data.loans+' dòng vay · Firebase '+(h.cloud.ready?'đã kết nối':'chưa kết nối')+' · IndexedDB '+(h.storage.indexedDB?'có':'thiếu');
+    }catch{}
+    const header=['QLKH2 '+version+' · '+browser+' · '+innerWidth+'×'+innerHeight,
+      'UTC · '+new Date().toISOString()+' · '+(navigator.onLine?'Online':'Offline')+' · '+selected.length+' sự kiện'];
+    if(health)header.push('Máy sao chép · '+health);
+    const rows=selected.map(e=>[new Date(e.at).toISOString(),e.label,e.session,e.version===version?'':e.version,e.level,modules[e.module]||'Ứng dụng',e.action,e.detail,e.count?'×'+e.count:''].filter(Boolean).join(' | '));
+    const output=byId('diagText');
+    output.value=header.concat(rows).join('\n');
+    output.scrollTop=output.scrollHeight;
+    byId('diagNote').textContent=(range==='error'&&lastError<0?'Chưa ghi nhận lỗi. Đang hiện các sự kiện gần nhất. ':'')+
+      (persisted?'Lưu trên trình duyệt này tối đa 90 ngày hoặc 1.200 sự kiện.':'Bộ nhớ trình duyệt đầy hoặc bị chặn. Hãy sao chép trước khi đóng trang.');
+  }
+  function open(){
+    const dialog=byId('diagPanel');
+    if(!dialog.open)dialog.showModal();
+    display();
+    refreshRemote();
+  }
+  byId('diagClose').onclick=()=>byId('diagPanel').close();
+  byId('diagRange').onchange=display;
+  byId('diagRefresh').onclick=()=>{display();refreshRemote(true)};
+  byId('diagCopy').onclick=async()=>{
+    display();
+    const output=byId('diagText');
+    let ok=false;
+    try{await navigator.clipboard.writeText(output.value);ok=true}catch{
+      output.focus();output.select();
+      try{ok=document.execCommand('copy')}catch{}
+    }
+    byId('diagNote').textContent=ok?'Đã sao chép log. Bạn có thể dán vào cuộc trò chuyện.':'Đã chọn nội dung. Nhấn Ctrl+C hoặc chọn Sao chép.';
+  };
+  byId('diagSave').onclick=()=>{
+    display();
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([byId('diagText').value],{type:'text/plain;charset=utf-8'}));
+    a.download='QLKH2-log-'+Date.now()+'.txt';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+  window.qlkhDiag={record,fault,install,open,attachCloud};
+  install(window,'main');
+  record('main','Khởi động',navigator.onLine?'Online':'Offline');
+  addEventListener('online',()=>record('main','Đã kết nối mạng'));
+  addEventListener('offline',()=>record('main','Mất kết nối mạng','','WARN'));
+  addEventListener('pagehide',flush);
+  document.addEventListener('visibilitychange',()=>{record('main',document.hidden?'Chạy nền':'Trở lại trang');flush()});
+})();
+</script>
+
   <header class="app-top">
     <div class="top-inner">
       <div class="brand">
@@ -915,6 +1282,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
       </div>
 
       <nav class="tabs" aria-label="Mục chính">
+        <button type="button" id="diagOpen" onclick="window.qlkhDiag.open()">Nhật ký hệ thống</button>
         <button type="button" class="tab active" data-tab="qlkh">📊 QLKH</button>
         <button type="button" class="tab" data-tab="chitieu">💸 CHI TIÊU</button>
         <button type="button" class="tab" data-tab="tienich">🧰 TIỆN ÍCH</button>
@@ -1394,18 +1762,19 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
       return view === "quy-chung" || view === "quychung" || view === "shared-fund";
     })();
 
+    if(SHARE_MODE)document.getElementById('diagOpen').hidden=true;
     const MODULES = {
       qlkh: {
         frameId: "qlkhFrame",
         statusId: "qlkhStatus",
         chunks: null,
-        src: "./modules/qlkh.v1000.data.js?build=5c65f74cb214",
-        fallbackSrc: "./modules/qlkh.data.js?build=5c65f74cb214",
+        src: "./modules/qlkh.v1000.data.js?build=724d5e003ae6",
+        fallbackSrc: "./modules/qlkh.data.js?build=724d5e003ae6",
         globalName: "QLKH_CHUNKS",
         loaded: false,
         loading: null,
         label: "QLKH",
-        rawBytes: 473677
+        rawBytes: 478120
       },
       chitieu: {
         frameId: "chitieuFrame",
@@ -1864,6 +2233,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 
       meta.loading = (async () => {
         try {
+          window.qlkhDiag.record(key,'Bắt đầu tải module');
           await ensureModuleData(meta);
           validateChunks(meta);
           setStatus(key, "Đang tải " + meta.label + "...", true);
@@ -1878,6 +2248,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
           frame.onload = () => {
             optimizeIframeScrolling(frame);
             applyIframeScale();
+            window.qlkhDiag.record(key,'Hoàn tất tải module');
             setStatus(key, "Đã tải");
           };
 
@@ -1891,12 +2262,15 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
                 'window.qlkhSessionToken=async function(force){const user=await ensureCloudAuthenticated(false);if(!cloudAuthValid(user))return null;return await user.getIdToken(Boolean(force));};Object.assign(window,{openUpload,');
             }
           }
+          const monitor='<script>try{parent.qlkhDiag?.install(window,"'+key+'")}catch{}<\/script>';
+          preparedHtml=preparedHtml.replace(/<head\b[^>]*>/i,head=>head+monitor);
           frame.srcdoc = preparedHtml;
           meta.loaded = true;
 
           // Chỉ giải phóng dữ liệu nén sau khi đã gán srcdoc thành công.
           releaseCompressedData(meta);
         } catch (error) {
+          window.qlkhDiag.fault(key,'Tải module thất bại',error);
           console.error("Không tải được module:", key, error);
           setStatus(key, "Lỗi tải module");
 
@@ -1936,6 +2310,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 
     function showMain(tab) {
       if (SHARE_MODE && tab !== "chitieu") return;
+      window.qlkhDiag.record(['qlkh','chitieu','radar','kpisalary','tienich'].includes(tab)?tab:'main','Mở tab');
       try { localStorage.setItem("qlkh_active_tab", tab); } catch (e) {}
       document.querySelectorAll(".panel").forEach((panel) => {
         panel.classList.toggle("active", panel.dataset.panel === tab);
@@ -1951,7 +2326,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
       } else if (tab === "kpisalary") {
         loadModule("qlkh"); // Restore the shared authenticated session even when KPI is the first tab opened.
         const frame = document.getElementById("kpiSalaryFrame");
-        if (frame && !frame.getAttribute("src")) frame.setAttribute("src", "./kpi-salary.html?v=20261128-restored");
+        if (frame && !frame.getAttribute("src")) frame.setAttribute("src", "./kpi-salary.html?v=20261221-diag1");
       } else if (tab === "qlkh") {
         loadModule("qlkh");
       } else if (tab === "chitieu") {
@@ -1968,6 +2343,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
     }
 
     function showUtility(utility) {
+      window.qlkhDiag.record(utility==='rate'?'rate':'ltv','Mở tiện ích');
       document.querySelectorAll(".u-panel").forEach((panel) => {
         panel.classList.toggle(
           "active",
@@ -2211,6 +2587,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
   }
 
   function setStatus(state, text, detail) {
+    window.qlkhDiag.record('main','Đồng bộ Firebase',String(state||'idle').replace(/[^a-z-]/g,'').slice(0,24),state==='error'?'ERROR':'INFO');
     const badge = createStatusBadge();
     const host = badge.parentElement;
     const label = host.querySelector(".firebase-sync-text");
@@ -2801,6 +3178,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
   async function fetchRadarFromFirebase() {
     if(document.hidden||!window.qlkhTabActive('radar'))return;
     if (isFetching) return;
+    window.qlkhDiag.record('radar','Đọc Lead từ Firebase');
     isFetching = true;
     const syncPill = document.getElementById("statSyncTime");
     if (syncPill) syncPill.textContent = "· Đang đồng bộ...";
@@ -2813,12 +3191,14 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
         if (data && Array.isArray(data.leads) && data.leads.length > 0) {
           // Chỉ giữ 3 ngày gần nhất trên bảng GitHub theo yêu cầu của Sếp Duy
           radarLeads = mergeRadarLeads(radarLeads,data.leads);
+          window.qlkhDiag.record('radar','Đã nhận Lead',data.leads.length+' dòng');
           updateCounters();
           renderTable();
           if (syncPill) syncPill.textContent = "· Cập nhật: " + (data.updated_at || "Vừa xong") + " (3 ngày gần nhất)";
         }
       }
     } catch (e) {
+      window.qlkhDiag.fault('radar','Lỗi tải Lead',e);
       console.warn("Không thể tải Firebase Radar:", e);
       if (syncPill) syncPill.textContent = e.code==="owner-login-required"?"· Cần đăng nhập Firebase":"· Offline Cache";
     } finally {

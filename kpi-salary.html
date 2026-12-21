@@ -78,7 +78,7 @@ button.secondary{background:#edf3fa;color:#075b9a}
  #simulation .grid{grid-template-columns:1fr 1fr;gap:8px}
  #simulation select,#simulation input{font-size:16px;width:100%;max-width:100%}
 }
-</style><script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script></head>
+</style><script>try{parent.qlkhDiag?.install(window,'kpisalary')}catch{}</script><script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script></head>
 <body><main>
 <section class="panel hero"><h1>💰 KPI & LƯƠNG KHOÁN</h1><p>QLKH2 · Chuyên viên khách hàng · 6117/2026</p><small>Excel xử lý tại trình duyệt; số liệu KPI cá nhân và nhật ký đồng bộ qua Firebase đã xác thực.</small></section>
 <section class="panel source-panel"><h2>01 · Nguồn dữ liệu</h2><details class="source-upload" open><summary>Nhập báo cáo Excel</summary><div class="grid">
@@ -437,7 +437,12 @@ const endpoint='https://qlkh-c3298-default-rtdb.asia-southeast1.firebasedatabase
 const META=KEY+'.cloudmeta',BACKUP=KEY+'.cloudbackup';
 let cloudMeta=read(META,{base:null,dirty:false}),cloudBusy=false,cloudTimer,cloudConflict=null,cloudEdit=0;
 function storeCloudMeta(){try{localStorage.setItem(META,JSON.stringify(cloudMeta))}catch(e){}}
-function cloudStatus(t){$('kpiCloudStatus').textContent=t;$('syncmsg').textContent=t;try{const size=new TextEncoder().encode(JSON.stringify({st,cfg})).length;$('kpiCloudBytes').textContent='Dữ liệu KPI tại máy: '+(size/1024).toFixed(1)+' KiB (ước tính)'}catch(e){}}
+function cloudStatus(t){
+ try{
+   if(/lỗi|chưa đồng bộ|thất bại/i.test(t))parent.qlkhDiag?.fault('kpisalary','Lỗi đồng bộ',t);
+   else parent.qlkhDiag?.record('kpisalary','Cập nhật trạng thái đồng bộ',/đã lưu|đã đồng bộ/i.test(t)?'Đã lưu':'Đang xử lý');
+ }catch{}
+$('kpiCloudStatus').textContent=t;$('syncmsg').textContent=t;try{const size=new TextEncoder().encode(JSON.stringify({st,cfg})).length;$('kpiCloudBytes').textContent='Dữ liệu KPI tại máy: '+(size/1024).toFixed(1)+' KiB (ước tính)'}catch(e){}}
 function snapshot(){return JSON.parse(JSON.stringify({st,cfg,goals:{k:$('goalK').value,s:$('goalS').value}}))}
 function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
 function hasData(x){return !!(x?.st?.kpi||x?.st?.salary||x?.st?.tx?.length||x?.st?.history?.length||x?.st?.reports?.length)}
@@ -490,7 +495,7 @@ async function syncKpi(choice){
   }
   cloudConflict=null;$('kpiCloudConflict').hidden=true;
   cloudStatus('Đã đồng bộ · '+new Date().toLocaleTimeString('vi-VN'));
- }catch(e){cloudStatus('Chưa đồng bộ · '+e.message+' · giữ bản tại máy')}
+ }catch(e){try{parent.qlkhDiag?.fault('kpisalary','Lỗi Firebase',e)}catch{}cloudStatus('Chưa đồng bộ · '+e.message+' · giữ bản tại máy')}
  finally{cloudBusy=false;$('kpiCloudNow').disabled=false}
 }
 $('kpiCloudNow').onclick=()=>syncKpi();
