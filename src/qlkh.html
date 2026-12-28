@@ -1132,7 +1132,7 @@
         <div id="birthdayList" class="birthday-list"></div>
       </div>
       <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right"><input id="todaySearch" type="text" placeholder="🔍 Tên KH / Mã KH / CBTD" oninput="scheduleTabRender('today')"><select id="todaySort" onchange="scheduleTabRender('today')"><option value="amount_desc">Số tiền lớn trước</option><option value="over_asc">Quá hạn / gần đến hạn trước</option><option value="name_asc">Tên KH A→Z</option></select><button class="btn" onclick="exportToday()">⬇ Xuất tab 1</button></div></div>
-      <div id="todayMetrics" class="metrics"></div><div id="todayLegacy" hidden style="background:#fffaee;color:#69501d;border:1px solid #eadab5;border-radius:10px;padding:9px 12px;margin:8px 0;font-size:12px;line-height:1.5"></div><div id="todayEmpty" class="empty-state" style="display:none"></div><div class="table-wrap" id="todayWrap" style="display:none"><table><thead><tr><th>Đã xử lý</th><th>#</th><th>Loại việc</th><th>Ưu tiên</th><th>Khách hàng</th><th>SĐT</th><th>Ngày cần xử lý</th><th>Còn/quá hạn</th><th style="text-align:right">Số tiền</th><th>Chi tiết</th><th>Nhắc nợ</th></tr></thead><tbody id="todayBody"></tbody></table></div><div id="todayFooter" class="footer-info"></div>
+      <div id="todayMetrics" class="metrics"></div><div id="todayEmpty" class="empty-state" style="display:none"></div><div class="table-wrap" id="todayWrap" style="display:none"><table><thead><tr><th>Đã xử lý</th><th>#</th><th>Loại việc</th><th>Ưu tiên</th><th>Khách hàng</th><th>SĐT</th><th>Ngày cần xử lý</th><th>Còn/quá hạn</th><th style="text-align:right">Số tiền</th><th>Chi tiết</th><th>Nhắc nợ</th></tr></thead><tbody id="todayBody"></tbody></table></div><div id="todayFooter" class="footer-info"></div>
     </section>
 
     <section id="tab-principal" class="panel">
@@ -1142,7 +1142,7 @@
 
     <section id="tab-due7" class="panel">
       <div class="toolbar"><div class="toolbar-left"><button class="btn" onclick="exportDue7()">⬇ Xuất tiền vay đến hạn</button></div><div class="toolbar-right"><input id="due7Search" type="text" placeholder="🔍 Tên KH / HĐ / CBTD" oninput="scheduleTabRender('due7')"><select id="due7Range" onchange="scheduleTabRender('due7')"><option value="7">Đến hạn trong 7 ngày</option><option value="30">Đến hạn trong 30 ngày</option><option value="all">Tất cả ngày trong Excel</option></select><select id="due7Kind" onchange="scheduleTabRender('due7')"><option value="all">Tất cả gốc/lãi</option><option value="Gốc">Đến hạn gốc</option><option value="Lãi">Đến hạn lãi</option><option value="Gốc + Lãi">Gốc + lãi</option></select><select id="due7Sort" onchange="scheduleTabRender('due7')"><option value="date_asc">Ngày gần nhất</option><option value="amount_desc">Số tiền cần TT lớn trước</option><option value="name_asc">Tên KH A→Z</option></select></div></div>
-      <div id="due7Metrics" class="metrics"></div><div id="due7Legacy" hidden style="background:#fffaee;color:#69501d;border:1px solid #eadab5;border-radius:10px;padding:9px 12px;margin:8px 0;font-size:12px;line-height:1.5"></div><div id="due7Empty" class="empty-state" style="display:none"></div><div class="table-wrap" id="due7Wrap" style="display:none"><table><thead><tr><th>Đã TT</th><th>#</th><th>Mã KH</th><th>Khách hàng</th><th>Số HĐ</th><th>Nhóm vay</th><th>CBTD</th><th>Đến hạn gì</th><th>Ngày đến hạn</th><th>Còn/quá hạn</th><th style="text-align:right">Gốc đến hạn</th><th style="text-align:right">Lãi đến hạn</th><th style="text-align:right">Cần thanh toán</th></tr></thead><tbody id="due7Body"></tbody></table></div><div id="due7Footer" class="footer-info"></div>
+      <div id="due7Metrics" class="metrics"></div><div id="due7Empty" class="empty-state" style="display:none"></div><div class="table-wrap" id="due7Wrap" style="display:none"><table><thead><tr><th>Đã TT</th><th>#</th><th>Mã KH</th><th>Khách hàng</th><th>Số HĐ</th><th>Nhóm vay</th><th>CBTD</th><th>Đến hạn gì</th><th>Ngày đến hạn</th><th>Còn/quá hạn</th><th style="text-align:right">Gốc đến hạn</th><th style="text-align:right">Lãi đến hạn</th><th style="text-align:right">Cần thanh toán</th></tr></thead><tbody id="due7Body"></tbody></table></div><div id="due7Footer" class="footer-info"></div>
     </section>
 
 
@@ -1244,6 +1244,15 @@ function invalidateDataCaches(){perf.dataEpoch++;perf.officerList=null;perf.filt
 function rebuildRuntimeIndexes(){
   perf.customerByMa=new Map();perf.customerByName=new Map();
   perf.loansByMa=new Map();perf.loansByName=new Map();perf.loansNoMaByName=new Map();
+  // Chỉ đối chiếu đúng LD, loại nghĩa vụ và kỳ có số tiền dương trên LN80.
+  perf.excelKeys=new Set();
+  for(const row of state.loans){
+    const d=loanDueParts(row,Infinity);
+    if(d.scheduledPrincipal>0)perf.excelKeys.add(trackedScheduledKey(row,'principal',row.vonDate));
+    if(d.scheduledInterest>0)perf.excelKeys.add(trackedScheduledKey(row,'interest',row.laiDate));
+    if(d.overduePrincipal>0)perf.excelKeys.add(overdueTrackerKey(row,'principal'));
+    if(d.overdueInterest>0)perf.excelKeys.add(overdueTrackerKey(row,'interest'));
+  }
   perf.loanContracts=new Set(state.loans.map(loanContractId).filter(Boolean));
   perf.outstandingByMa=new Map();perf.outstandingByName=new Map();perf.outstandingNoMaByName=new Map();
   perf.creditByMa=new Set();perf.creditByName=new Set();
@@ -2437,8 +2446,18 @@ function automatedReceipt(receipt,key){
   const iso=/^\d{4}-\d{2}-\d{2}$/;
   return iso.test(group[4])&&iso.test(parts[5])&&group[4]!==parts[5];
 }
+function excelOverridesLegacy(key){
+  if(!perf.excelKeys?.has(key))return false;
+  const paid=paidStore();
+  if(isActivePaidEntry(paid.principalV2?.[key]))return false;
+  const entry=overdueTrackerStore()[key];
+  const receipt=latestLoanPaidEntry(paid.loan,key);
+  if(receipt?.confirmedInQLKH)return false;
+  return isActivePaidEntry(receipt)||entry?.status==='paid'||entry?.status==='paid_waiting_clear';
+}
 function overduePaymentConflict(key){
   if(!key)return false;
+  if(excelOverridesLegacy(key))return true;
   const direct=paidStore().loan[key];
   if(automatedReceipt(direct,key)&&!isActivePaidEntry(paidStore().principalV2?.[key]))return true;
   if(!state.reportMs||!key.startsWith('overdue|'))return false;
@@ -2466,7 +2485,7 @@ function loanReviewRows(overdueOnly,full=false){
       const entry=overdueTrackerStore()[c.key];
       const receipt=latestLoanPaidEntry(paidStore().loan,c.key,row);
       const paid=isActivePaidEntry(receipt)||isOverdueTrackerPaidKey(c.key);
-      const action=conflict?(automatedReceipt(receipt,c.key)?'Đã hiện lại · tự động hoặc sai kỳ':'Đã hiện lại · LN80 mới vẫn quá hạn'):
+      const action=conflict?(excelOverridesLegacy(c.key)?'Đã hiện lại · theo Excel thay dấu cũ':automatedReceipt(receipt,c.key)?'Đã hiện lại · tự động hoặc sai kỳ':'Đã hiện lại · LN80 mới vẫn quá hạn'):
         hidden?(paid?'Đang ẩn · đã tích thanh toán':'Thiếu trên danh sách thu'):'Đang theo dõi';
       const detail=[c.kind,overdue?'Quá hạn':fmtDate(c.dueDate)];
       if(overdue&&c.interestPart==='overdue'&&row.laiPhat>0)detail.push('gồm phạt '+money(row.laiPhat));
@@ -2535,42 +2554,6 @@ function renderLoanReview(){
     <div><b>${r.amount!=null?money(r.amount):''}</b>
     ${r.restore?'<button class="btn" data-restore="'+i+'">Khôi phục khoản này</button>':''}</div></article>`).join('')||
     '<p>'+(!state.loans.length&&!history?'Chưa có dữ liệu vay.':query||day?'Không có kết quả phù hợp.':history?'Chưa có hoạt động được ghi.':reviewMode==='diff'?'Không phát hiện khoản bị ẩn hoặc mâu thuẫn trong phạm vi quá hạn và 7 ngày tới.':'LN80 không có số tiền quá hạn.')+'</p>';
-}
-// Old HTML dispatched ordinary checkbox events for both the user and the bot.
-// Surface those receipts without changing the ledger, exports or cash totals.
-function legacyLoanMatches(tab,range){
-  if(tab==='today'&&todayQuickType!=='loan'&&todayQuickType!=='all')return [];
-  const cb=officerFilterValue(tab+'CBTD'),q=norm($(tab+'Search')?.value||'');
-  const kind=tab==='due7'?$('due7Kind')?.value||'all':'all';
-  const matches=new Map(),store=paidStore(),ledger=overdueTrackerStore();
-  for(const r of state.loans){
-    if(cb&&!sameOfficerName(r.cbtd||'Chưa phân công',cb))continue;
-    if(q&&!norm([r.maKH,r.contract,r.name,r.cbtd,r.phone].join(' ')).includes(q))continue;
-    const parts=loanDueComponents(r,loanDueParts(r,range));
-    for(const c of parts){
-      if(kind!=='all'&&kind!==c.kind&&!(kind==='Gốc + Lãi'&&parts.some(x=>x.kind!==c.kind&&dkey(x.dueDate)===dkey(c.dueDate))))continue;
-      const rec=latestLoanPaidEntry(store.loan,c.key,r);
-      if(!isActivePaidEntry(rec)&&!isOverdueTrackerPaidKey(c.key))continue;
-      if(overduePaymentConflict(c.key)||rec?.confirmedInQLKH||isActivePaidEntry(store.principalV2?.[c.key]))continue;
-      const due=c.trackerKey?'Quá hạn':fmtDate(c.dueDate);
-      matches.set(c.key,{key:c.key,name:r.name,contract:r.contract,due,kind:c.kind,amount:c.amount,
-        time:rec?.at||ledger[c.key]?.paidAt||''});
-    }
-  }
-  return [...matches.values()];
-}
-function renderLegacyMatches(tab,range){
-  const box=$(tab+'Legacy');if(!box)return;
-  const rows=legacyLoanMatches(tab,range);
-  box.hidden=!rows.length;
-  box.innerHTML=rows.length?`<details open><summary><b>${rows.length} mục có dấu tích cũ chưa rõ nguồn</b> · Không cộng vào tổng cần thu</summary>
-    <div class="small">Excel còn ghi kỳ này. Nếu đã thu đúng, giữ nguyên. Chỉ khôi phục khi xác định chưa thu.</div>
-    <div style="max-height:155px;overflow:auto">${rows.map(x=>`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px solid #eadab5;padding:5px 0">
-      <b>${html(x.name)}</b> <span>${html(x.contract)} · ${html(x.kind)} · ${html(x.due)} · ${money(x.amount)}</span>
-      <small>${x.time?'Đã tích '+html(reportTime(Date.parse(x.time))):'Chưa rõ giờ tích'}</small>
-      <button type="button" class="btn" data-key="${attr(x.key)}" onclick="restorePaidItem('loan',this.dataset.key)">Khôi phục mục này</button></div>`).join('')}</div></details>`:'';
-  const count=String(rows.length);
-  if(box.dataset.count!==count){box.dataset.count=count;traceLoan('Đối chiếu '+(tab==='today'?'Tab 1':'Tab 3'),count+' mục cũ chưa rõ nguồn')}
 }
 function refreshLoanAlerts(){
   const rows=loanReviewRows(false,true);
@@ -2992,7 +2975,6 @@ function renderDue7(){
   }
   const rangeDays=due7RangeDays();
   const rows=applyDue7();
-  renderLegacyMatches('due7',rangeDays);
   const cb=officerFilterValue('due7CBTD');
   const over=rows.filter(x=>x.minDays<0||(x.components||[]).some(c=>c.overdueUnknown)).length,
         total=rows.reduce((sum,x)=>sum+x.need,0),
@@ -3986,11 +3968,8 @@ function describe(data,items){
           dkey(r.vonDate)!==due?'Ngày trả gốc trong dữ liệu khác ngày nhập':'Không có gốc đủ điều kiện';
         const components=state.loans.filter(match).flatMap(row=>loanDueComponents(row,loanDueParts(row,Infinity)));
         const reopened=components.filter(c=>overduePaymentConflict(c.key)).length;
-        const legacy=components.filter(c=>{
-          const v=latestLoanPaidEntry(paidStore().loan,c.key,c.raw);
-          return isActivePaidEntry(v)&&!v.confirmedInQLKH&&!overduePaymentConflict(c.key)&&!principalMarked(c.key);
-        }).length;
-        return 'LD '+(i+1)+' · '+why+' · Đối chiếu mọi kỳ: '+reopened+' mục hiện lại, '+legacy+' dấu cũ chưa rõ nguồn';
+        const legacy=components.filter(c=>excelOverridesLegacy(c.key)).length;
+        return 'LD '+(i+1)+' · '+why+' · Đối chiếu mọi kỳ: '+reopened+' mục hiện lại, trong đó '+legacy+' mục ưu tiên Excel thay dấu cũ';
       }).join('\n');
       const local=describe({paid:paidStore(),overdueTracker:overdueTrackerStore()},items);
       showMap?.(items.map(([ld,due],i)=>'LD '+(i+1)+' · '+ld+' · '+(due?due.split('-').reverse().join('/'):'Chưa có ngày')).join('\n'));
@@ -4315,7 +4294,6 @@ function renderToday(){
   renderBirthdayUpcoming();
   const rows=applyToday();
   renderTodayOverview(rows);
-  renderLegacyMatches('today',7);
   const metricRows=applyToday(true);
   const loanRows=metricRows.filter(x=>x.type==='loan'), depRows=metricRows.filter(x=>x.type==='deposit'), creditRows=metricRows.filter(x=>x.type==='credit'), bdRows=metricRows.filter(x=>x.type==='birthday');
   const loanTotal=loanRows.reduce((s,x)=>s+Number(x.amount||0),0), depTotal=depRows.reduce((s,x)=>s+Number(x.amount||0),0), noCard=depRows.filter(x=>norm(x.detail).includes('chua co the')).length;

@@ -37,23 +37,29 @@ renderAll=()=>{syncTodayPaidToLoans();invalidateActionCache();refreshLoanAlerts(
  const get=()=>[todayBaseRows().flatMap(x=>x.loanKeys),principalBaseRows().map(x=>x.paidKey),due7BaseRows(7).flatMap(x=>x.componentKeys)];
  for(const keys of get())assert.equal(keys.filter(x=>x===late).length,1);
  assert(get()[1].includes(principal));
- for(const tab of ['today','due7']){
-  renderLegacyMatches(tab,7);
-  assert.equal(legacyLoanMatches(tab,7).length,2);
-  assert($(tab+'Legacy').innerHTML.includes('LD-A'));
-  $(tab+'Search').value='unrelated';
-  assert.equal(legacyLoanMatches(tab,7).length,0);
-  $(tab+'Search').value='';
+ for(const keys of [get()[0],get()[2]]){
+   assert.equal(keys.filter(x=>x===principal).length,1);
+   assert.equal(keys.filter(x=>x===interest).length,1);
  }
  assert.equal(JSON.stringify(paidStore()),original);
- assert.equal(todayBaseRows().reduce((sum,x)=>sum+x.total,0),500);
- assert.equal(due7BaseRows(7).reduce((sum,x)=>sum+x.need,0),500);
- s.loan[interest].todayKey='today|2026-12-28|12345|client|2026-12-01|scheduled';
- load();
- assert(get()[0].includes(interest)&&get()[2].includes(interest));
- s.loan[interest].todayKey='today|2026-12-28|12345|client|2027-01-01|scheduled';
+ assert.equal(todayBaseRows().reduce((sum,x)=>sum+x.total,0),2625);
+ assert.equal(due7BaseRows(7).reduce((sum,x)=>sum+x.need,0),2625);
+ assert.equal(applyDue7().reduce((sum,x)=>sum+x.need,0),2625);
+ assert.equal(applyToday().filter(x=>x.type==='loan').reduce((sum,x)=>sum+x.amount,0),2625);
+ const oldReceipt=s.loan[interest];
+ delete s.loan[interest];
+ overdueTrackerStore()[interest]={...overdueTrackerStore()[interest],status:'paid',paidAt:earlier.at};
+ setState({loans:[{...row,laiAmount:177}],reportMs:report+1000});
+ assert.equal(todayBaseRows().reduce((sum,x)=>sum+x.total,0),2677);
+ assert.equal(due7BaseRows(7).reduce((sum,x)=>sum+x.need,0),2677);
+ s.loan[interest]=oldReceipt;
+ s.loan[interest].confirmedInQLKH=true;
  load();
  assert(!get()[0].includes(interest)&&!get()[2].includes(interest));
+ delete s.loan[interest].confirmedInQLKH;
+ s.loan[interest].at='2026-12-28T10:00:00+07:00';
+ load();
+ assert(get()[0].includes(interest)&&get()[2].includes(interest));
  s.loan[interest].source='telegram';
  load();
  assert(get()[0].includes(interest)&&get()[2].includes(interest));
@@ -63,15 +69,15 @@ renderAll=()=>{syncTodayPaidToLoans();invalidateActionCache();refreshLoanAlerts(
  setLoanKeysPaid(interest,true,'tab2_tab3');
  load();
  assert(!get()[0].includes(interest)&&!get()[2].includes(interest));
- assert(!legacyLoanMatches('today',7).some(x=>x.key===interest));
+
  assert(get()[1].includes(principal));
  setPrincipalPaid(principal,true);
  load();
  assert(!get()[1].includes(principal));
- assert(!legacyLoanMatches('due7',7).some(x=>x.key===principal));
+
  setState({loans:[],reportMs:report+1});
  assert(get().every(x=>x.length===0));
- assert.equal(legacyLoanMatches('today',7).length,0);
+
  const future=['2027-02-26','2027-02-27','2027-04-15'].map((due,i)=>({...row,contract:'LD-F'+i,vonDate:due,maturityDate:due,vonQH:0,laiDate:due}));
  setState({loans:future,reportMs:report+2});
  assert.deepEqual(applyPrincipal().map(r=>r.days),[60,61,108]);
@@ -92,7 +98,7 @@ renderAll=()=>{syncTodayPaidToLoans();invalidateActionCache();refreshLoanAlerts(
  assert.equal(todayBaseRows().length,0);
  assert.equal(due7BaseRows(7).length,0);
  console.log('PASS all maturities, optional filters, export and principal tick');
- console.log('PASS older/later receipt, 3 tabs, separate ambiguous items, no duplicate totals, tagged auto, repeat, settled LD');
+ console.log('PASS older/later receipt, 3 tabs, Excel priority on legacy flags, no duplicate totals, tagged auto, repeat, settled LD');
 })()
 `;
 const result=vm.runInContext(scripts[1].split('function boot(){')[0]+test.trim().replace('(async()=>','return (async()=>')+';})();',env);

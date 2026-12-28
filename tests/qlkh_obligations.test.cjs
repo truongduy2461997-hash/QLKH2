@@ -19,6 +19,7 @@ const FUNCTIONS = [
   "overdueTrackerKey",
   "overdueContractKey",
   "automatedReceipt",
+  "excelOverridesLegacy",
   "principalMarked",
   "overduePaymentConflict",
   "loanContractId",
