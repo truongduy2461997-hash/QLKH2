@@ -72,6 +72,26 @@ renderAll=()=>{syncTodayPaidToLoans();invalidateActionCache();refreshLoanAlerts(
  setState({loans:[],reportMs:report+1});
  assert(get().every(x=>x.length===0));
  assert.equal(legacyLoanMatches('today',7).length,0);
+ const future=['2027-02-26','2027-02-27','2027-04-15'].map((due,i)=>({...row,contract:'LD-F'+i,vonDate:due,maturityDate:due,vonQH:0,laiDate:due}));
+ setState({loans:future,reportMs:report+2});
+ assert.deepEqual(applyPrincipal().map(r=>r.days),[60,61,108]);
+ renderPrincipal();
+ assert($('principalBody').innerHTML.includes('Trên 60 ngày'));
+ let exported;
+ xlsxDownload=(file,headers,rows)=>{exported=rows};
+ exportPrincipal();
+ assert.equal(exported.length,3);
+ assert.equal(exported.reduce((n,r)=>n+r[7],0),6000);
+ $('principalStatus').value='soon60';
+ assert.deepEqual(applyPrincipal().map(r=>r.days),[60]);
+ $('principalStatus').value='later60';
+ assert.deepEqual(applyPrincipal().map(r=>r.days),[61,108]);
+ $('principalStatus').value='all';
+ setPrincipalPaid(applyPrincipal()[2].paidKey,true);
+ assert.deepEqual(applyPrincipal().map(r=>r.days),[60,61]);
+ assert.equal(todayBaseRows().length,0);
+ assert.equal(due7BaseRows(7).length,0);
+ console.log('PASS all maturities, optional filters, export and principal tick');
  console.log('PASS older/later receipt, 3 tabs, separate ambiguous items, no duplicate totals, tagged auto, repeat, settled LD');
 })()
 `;

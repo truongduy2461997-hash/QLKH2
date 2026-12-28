@@ -932,7 +932,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 <textarea id="diagText" readonly spellcheck="false" aria-label="Nội dung nhật ký"></textarea>
 <div id="diagNote" role="status"></div></div>
 <div id="ldPane" hidden>
-<label for="ldList"><b>Mã khách hàng hoặc mã LD</b> · Mỗi dòng một mã. Nhập mã khách hàng để tra tất cả LD trong Excel đang dùng, kể cả khoản đã tích hoặc ngoài 60 ngày.</label>
+<label for="ldList"><b>Mã khách hàng hoặc mã LD</b> · Mỗi dòng một mã. Nhập mã khách hàng để tra tất cả LD trong Excel đang dùng, kể cả khoản đã tích.</label>
 <textarea id="ldList" rows="3" placeholder="Mã KH, mã LD hoặc LD… DD/MM/YYYY" autocomplete="off" spellcheck="false" autocapitalize="characters"></textarea>
 <section><button id="ldRun">Đối chiếu Firebase và máy này</button><button id="ldCopy" disabled>Sao chép kết quả</button><button id="ldClear">Xóa ô nhập</button></section>
 <div id="ldNote" role="status"></div>
@@ -946,7 +946,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
   'use strict';
   const byId=id=>document.getElementById(id);
   const key='qlkh_diagnostics_v1';
-  const version='LN80-RECON-20261228.5';
+  const version='LN80-ALL-20261228.6';
   const session=Math.random().toString(36).slice(2,9);
   const modules={main:'Hệ thống',qlkh:'QLKH',chitieu:'Chi tiêu',rate:'Lãi suất',ltv:'LTV',kpisalary:'KPI & Lương',radar:'Lead',tienich:'Tiện ích'};
   const labels=['Tải/đổi file','Lưu dữ liệu','Sổ đã xử lý','Nhật ký hoạt động','Kiểm tra chênh lệch','Rà soát quá hạn','Khôi phục','Xuất Excel','Tải lại','Đồng bộ','Đăng nhập','Đăng xuất','Xóa dữ liệu','Làm mới','Sao chép','Tính','Lưu','Tìm kiếm','Thêm','Sửa','Xóa','Đóng','Hủy','Xác nhận'];
@@ -1836,13 +1836,13 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
         frameId: "qlkhFrame",
         statusId: "qlkhStatus",
         chunks: null,
-        src: "./modules/qlkh.v1000.data.js?build=a6d741a77255",
-        fallbackSrc: "./modules/qlkh.data.js?build=a6d741a77255",
+        src: "./modules/qlkh.v1000.data.js?build=fa4c4fd53a46",
+        fallbackSrc: "./modules/qlkh.data.js?build=fa4c4fd53a46",
         globalName: "QLKH_CHUNKS",
         loaded: false,
         loading: null,
         label: "QLKH",
-        rawBytes: 495781
+        rawBytes: 496046
       },
       chitieu: {
         frameId: "chitieuFrame",
