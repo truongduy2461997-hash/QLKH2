@@ -846,8 +846,6 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 .firebase-detail-status{display:flex;align-items:center;gap:7px;line-height:1.45;overflow-wrap:anywhere}
 .firebase-sync-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--sync-color)}
 .firebase-detail-note{font-size:11px;color:#52677c;margin-top:5px;overflow-wrap:anywhere}
-.firebase-sync-now{display:block;width:100%;margin-top:10px;padding:8px;border:1px solid #dce5ef;border-radius:7px;background:#edf3fa;color:#075b9a;font-weight:650;cursor:pointer}
-.firebase-sync-now:disabled{opacity:.5;cursor:default}
 @media(max-width:850px){#firebaseSyncWidget{flex:0 0 32px}#firebaseSyncStatus{width:32px;height:32px}#firebaseSyncDetails{top:40px}}
 @media(prefers-reduced-motion:reduce){#firebaseSyncStatus .firebase-ring{animation:none!important;transition:none}#firebaseSyncDetails{animation:none}}
 
@@ -865,8 +863,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 #firebaseSyncDetails.sync-closing{animation:syncFillOut 180ms ease-in both;pointer-events:none}
 #firebaseSyncDetails.sync-opening .firebase-detail-heading,
 #firebaseSyncDetails.sync-opening .firebase-detail-status,
-#firebaseSyncDetails.sync-opening .firebase-detail-note,
-#firebaseSyncDetails.sync-opening .firebase-sync-now{animation:syncTextIn 200ms ease-out 75ms both}
+#firebaseSyncDetails.sync-opening .firebase-detail-note{animation:syncTextIn 200ms ease-out 75ms both}
 #firebaseSyncStatus[aria-expanded=true] .firebase-ring-center{background:#ffffff30}
 @keyframes syncFillIn{from{opacity:0;clip-path:inset(0 88% 86% 0 round 20px);transform:translateY(-5px)}to{opacity:1;clip-path:inset(0 0 0 0 round 12px);transform:translateY(0)}}
 @keyframes syncTextIn{from{opacity:0;transform:translateX(-7px)}to{opacity:1;transform:translateX(0)}}
@@ -878,7 +875,6 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 #firebaseSyncDetails .firebase-detail-status{font-size:12px;font-weight:650;gap:6px;line-height:1.4}
 #firebaseSyncDetails .firebase-detail-second{display:flex;align-items:center;gap:7px;padding-left:14px}
 #firebaseSyncDetails .firebase-detail-note{flex:1;min-width:0;margin:0;font-size:11px;line-height:1.35}
-#firebaseSyncDetails .firebase-sync-now{width:22px;height:22px;min-height:0;flex:0 0 22px;margin:0;padding:0;background:transparent;border:0;border-radius:50%;font-size:16px;line-height:1;color:#075b9a}
 #firebaseSyncDetails.sync-opening .firebase-detail-second{animation:syncTextIn 200ms ease-out 75ms both}
 @media(prefers-reduced-motion:reduce){#firebaseSyncDetails.sync-opening .firebase-detail-second{animation:none}}
 
@@ -950,7 +946,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
   'use strict';
   const byId=id=>document.getElementById(id);
   const key='qlkh_diagnostics_v1';
-  const version='LN80-CIF-20261228.2';
+  const version='LN80-RECON-20261228.5';
   const session=Math.random().toString(36).slice(2,9);
   const modules={main:'Hệ thống',qlkh:'QLKH',chitieu:'Chi tiêu',rate:'Lãi suất',ltv:'LTV',kpisalary:'KPI & Lương',radar:'Lead',tienich:'Tiện ích'};
   const labels=['Tải/đổi file','Lưu dữ liệu','Sổ đã xử lý','Nhật ký hoạt động','Kiểm tra chênh lệch','Rà soát quá hạn','Khôi phục','Xuất Excel','Tải lại','Đồng bộ','Đăng nhập','Đăng xuất','Xóa dữ liệu','Làm mới','Sao chép','Tính','Lưu','Tìm kiếm','Thêm','Sửa','Xóa','Đóng','Hủy','Xác nhận'];
@@ -1840,13 +1836,13 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
         frameId: "qlkhFrame",
         statusId: "qlkhStatus",
         chunks: null,
-        src: "./modules/qlkh.v1000.data.js?build=c087aecc32ff",
-        fallbackSrc: "./modules/qlkh.data.js?build=c087aecc32ff",
+        src: "./modules/qlkh.v1000.data.js?build=a6d741a77255",
+        fallbackSrc: "./modules/qlkh.data.js?build=a6d741a77255",
         globalName: "QLKH_CHUNKS",
         loaded: false,
         loading: null,
         label: "QLKH",
-        rawBytes: 489995
+        rawBytes: 495781
       },
       chitieu: {
         frameId: "chitieuFrame",
@@ -2483,7 +2479,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
   </script>
 
 
-<!-- Firebase cloud sync V1: multi-device, two-way status and undo -->
+<!-- Firebase authentication for Radar and KPI -->
 <script id="ownerFirebaseAuthBridge">
 (function(){
   "use strict";
@@ -2547,70 +2543,15 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
   };
 })();
 </script>
-<script id="firebaseCloudSyncV1">
-(function () {
-  "use strict";
-
-  const FIREBASE_ROOT_URL = "https://qlkh-c3298-default-rtdb.asia-southeast1.firebasedatabase.app/qlkh";
-  const FIREBASE_DB_URL = FIREBASE_ROOT_URL + ".json";
-  const SYNC_INTERVAL_MS = 60000; // Kiểm tra dự phòng khi đang xem QLKH
-  const WRITE_DELAY_MS = 300;
-  const PAID_KEY = "qlkh_v42_fix_paid";
-
-  let syncTimer = null;
-  let syncRunning = false;
-  let applyingRemote = false;
-  let lastRemoteSignature = "";
-  let latestRemoteData = {};
-  const pendingWrites = new Map();
-
-  function getIframe() {
-    return document.querySelector("#panel-qlkh #qlkhFrame") || document.querySelector("#panel-qlkh iframe");
-  }
-
-  function getFrameWindow() {
-    const frame = getIframe();
-    return frame && frame.contentWindow ? frame.contentWindow : null;
-  }
-
-  function getFrameDocument() {
-    const frame = getIframe();
-    if (!frame) return null;
-    try {
-      return frame.contentDocument || frame.contentWindow.document;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  function normalizeText(value) {
-    return String(value || "")
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/đ/g, "d")
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-
-  function onlyDigits(value) {
-    return String(value || "").replace(/\D/g, "");
-  }
-
-  function getCustomerId(firebaseKey, item) {
-    return String(
-      (item && (item.maKH || item.customerId || item.cif || item.CIF)) ||
-      firebaseKey.replace(/^VAY_/i, "").replace(/^GUI_/i, "")
-    ).trim();
-  }
-
+<script id="qlkhFirestoreStatus">
+(()=>{
   function createStatusBadge() {
     let badge = document.getElementById("firebaseSyncStatus");
     if (badge) return badge;
     const host = document.createElement("div");
     host.id = "firebaseSyncWidget";
     host.dataset.state = "idle";
-    host.innerHTML = '<button id="firebaseSyncStatus" type="button" aria-label="Trạng thái đồng bộ Firebase" aria-expanded="false" aria-controls="firebaseSyncDetails"><span class="firebase-ring" aria-hidden="true"></span><span class="firebase-ring-center" aria-hidden="true"></span></button><div id="firebaseSyncDetails" hidden><div class="firebase-detail-status" role="status" aria-live="polite"><span class="firebase-sync-dot"></span><span class="firebase-sync-text">Firebase: Đang kết nối...</span></div><div class="firebase-detail-second"><span class="firebase-detail-note"></span><button type="button" class="firebase-sync-now" title="Đồng bộ ngay" aria-label="Đồng bộ ngay">↻</button></div></div>';
+    host.innerHTML = '<button id="firebaseSyncStatus" type="button" aria-label="Trạng thái đồng bộ Firebase" aria-expanded="false" aria-controls="firebaseSyncDetails"><span class="firebase-ring" aria-hidden="true"></span><span class="firebase-ring-center" aria-hidden="true"></span></button><div id="firebaseSyncDetails" hidden><div class="firebase-detail-status" role="status" aria-live="polite"><span class="firebase-sync-dot"></span><span class="firebase-sync-text">Firebase: Đang kết nối...</span></div><div class="firebase-detail-second"><span class="firebase-detail-note"></span></div></div>';
     badge = host.querySelector("#firebaseSyncStatus");
     const details = host.querySelector("#firebaseSyncDetails");
     const stats=document.createElement("div");stats.id="qlkhUsageStats";stats.style.cssText="font-size:10px;line-height:1.4;margin-top:5px;color:#52677c;max-width:260px";stats.textContent="Thống kê phiên này: chưa có dữ liệu đo.";details.appendChild(stats);
@@ -2635,7 +2576,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
       }
     }
     badge.addEventListener("click", () => toggle(badge.getAttribute("aria-expanded") !== "true"));
-    host.querySelector(".firebase-sync-now").addEventListener("click", syncFromFirebase);
+
     document.addEventListener("pointerdown", e => { if (!host.contains(e.target)) toggle(false); });
     document.addEventListener("keydown", e => { if(e.key === "Escape" && !details.hidden){toggle(false);badge.focus();} });
     const logo = document.querySelector(".app-top .brand-left > .logo");
@@ -2651,294 +2592,32 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
     return badge;
   }
 
-  function formatTime(date) {
-    return new Intl.DateTimeFormat("vi-VN", {
-      hour: "2-digit", minute: "2-digit", second: "2-digit",
-      day: "2-digit", month: "2-digit", year: "numeric", hour12: false
-    }).format(date);
+
+  // Chỉ phản chiếu trạng thái Firestore do QLKH hiển thị.
+  const host=createStatusBadge().parentElement;
+  const frame=document.getElementById('qlkhFrame');
+  function paint(status){
+    const state=status?.classList.contains('cloud-ok')?'success':
+      status?.classList.contains('cloud-error')?'error':
+      status?.classList.contains('cloud-warn')?'syncing':'idle';
+    host.dataset.state=state;
+    host.querySelector('.firebase-sync-text').textContent=({
+      success:'Firebase · Đã kết nối',error:'Firebase · Lỗi đồng bộ',
+      syncing:'Firebase · Đang xử lý',idle:'Firebase · Chưa kết nối'
+    })[state];
+    host.querySelector('.firebase-detail-note').textContent='Trạng thái đồng bộ QLKH';
   }
-
-  function setStatus(state, text, detail) {
-    window.qlkhDiag.record('main','Đồng bộ Firebase',String(state||'idle').replace(/[^a-z-]/g,'').slice(0,24),state==='error'?'ERROR':'INFO');
-    const badge = createStatusBadge();
-    const host = badge.parentElement;
-    const label = host.querySelector(".firebase-sync-text");
-    const note = host.querySelector(".firebase-detail-note");
-    host.dataset.state = state || "idle";
-    label.textContent = text || "Firebase";
-    note.textContent = detail || "";
-    badge.setAttribute("aria-label", (text || "Firebase") + ". Bấm để xem chi tiết");
-    badge.title = text || "Xem trạng thái đồng bộ Firebase";
-    host.querySelector(".firebase-sync-now").disabled = state === "syncing" || state === "writing";
+  let observer;
+  function observeStatus(){
+    observer?.disconnect();
+    const status=frame?.contentDocument?.getElementById('cloudStatus');
+    paint(status);
+    if(!status)return;
+    observer=new MutationObserver(()=>paint(status));
+    observer.observe(status,{attributes:true,attributeFilter:['class']});
   }
-
-  // Khôi phục khách hàng trong bộ nhớ localStorage khi bấm [↩️ Bỏ] (Undo)
-  function restoreInLocalStorage(storage, customerId) {
-    if (!storage) return false;
-    let changed = false;
-    try {
-      const raw = storage.getItem(PAID_KEY);
-      if (!raw || !raw.includes(customerId)) return false;
-      const data = JSON.parse(raw);
-      if (typeof data !== "object" || data === null) return false;
-
-      ["loan", "today", "deposit", "birthday"].forEach(function (scope) {
-        if (data[scope] && typeof data[scope] === "object") {
-          Object.keys(data[scope]).forEach(function (key) {
-            if (key.includes(customerId)) {
-              delete data[scope][key];
-              changed = true;
-            }
-          });
-        }
-      });
-
-      if (changed) {
-        storage.setItem(PAID_KEY, JSON.stringify(data));
-      }
-    } catch (e) {
-      console.warn("Lỗi đọc/ghi localStorage khi hoàn tác:", e);
-    }
-    return changed;
-  }
-
-  async function patchFirebase(firebaseKey, checked) {
-    const url = FIREBASE_ROOT_URL + "/" + encodeURIComponent(firebaseKey) + ".json";
-    const payload = {
-      daXuLy: Boolean(checked),
-      ngayXuLy: checked ? new Date().toISOString() : null,
-      nguonCapNhat: "QLKH_GITHUB_HTML"
-    };
-    const response = await window.qlkhOwnerFetch(url, {
-      method: "PATCH", cache: "no-store",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!response.ok) {
-      throw new Error("HTTP " + response.status);
-    }
-    if (!latestRemoteData[firebaseKey]) latestRemoteData[firebaseKey] = {};
-    Object.assign(latestRemoteData[firebaseKey], payload);
-  }
-
-  function findFirebaseForCheckbox(checkbox) {
-    const row = checkbox.closest("tr");
-    if (!row) return null;
-    const rowText = normalizeText(row.innerText || row.textContent);
-    const rowDigits = onlyDigits(rowText);
-    let best = null;
-    let bestScore = -1;
-
-    Object.keys(latestRemoteData).forEach(function (firebaseKey) {
-      const item = latestRemoteData[firebaseKey];
-      if (!item || typeof item !== "object") return;
-      const customerId = onlyDigits(getCustomerId(firebaseKey, item));
-      if (!customerId || !rowDigits.includes(customerId)) return;
-      let score = 100;
-      if (rowDigits.includes(customerId)) score += 50;
-      if (score > bestScore) {
-        bestScore = score;
-        best = { firebaseKey, item, score };
-      }
-    });
-    return bestScore >= 100 ? best : null;
-  }
-
-  function scheduleCheckboxWrite(checkbox) {
-    if (applyingRemote) return;
-    const match = findFirebaseForCheckbox(checkbox);
-    if (!match) return;
-    const firebaseKey = match.firebaseKey;
-    if (pendingWrites.has(firebaseKey)) clearTimeout(pendingWrites.get(firebaseKey));
-
-    const oldValue = latestRemoteData[firebaseKey] && latestRemoteData[firebaseKey].daXuLy === true;
-    const timer = setTimeout(async function () {
-      pendingWrites.delete(firebaseKey);
-      setStatus("writing", "Firebase: Đang lưu...", firebaseKey);
-      try {
-        await patchFirebase(firebaseKey, checkbox.checked);
-        lastRemoteSignature = "";
-        setStatus("success", "Đã lưu: " + formatTime(new Date()), "Đã cập nhật " + firebaseKey);
-      } catch (error) {
-        console.error("Không ghi được Firebase:", error);
-        applyingRemote = true;
-        checkbox.checked = oldValue;
-        checkbox.dispatchEvent(new Event("change", { bubbles: true }));
-        applyingRemote = false;
-        setStatus("error", "Firebase: Lưu lỗi", error.message);
-      }
-    }, WRITE_DELAY_MS);
-    pendingWrites.set(firebaseKey, timer);
-  }
-
-  function bindCheckboxes() {
-    const doc = getFrameDocument();
-    if (!doc) return;
-    doc.querySelectorAll("input[type='checkbox']").forEach(function (checkbox) {
-      if (checkbox.dataset.firebaseCloudBound === "1") return;
-      checkbox.dataset.firebaseCloudBound = "1";
-      checkbox.addEventListener("change", function () {
-        scheduleCheckboxWrite(checkbox);
-      });
-    });
-  }
-
-  async function syncFromFirebase(event) {
-    const manual=event?.type==='click';
-    if(document.hidden||(!manual&&!window.qlkhTabActive('qlkh')))return;
-    if (syncRunning) return;
-    const doc = getFrameDocument();
-    const win = getFrameWindow();
-    if (!doc || !doc.body || doc.body.children.length === 0) {
-      setStatus("warning", "Firebase: Chờ QLKH...", "Đang đợi giao diện nạp xong");
-      return;
-    }
-
-    syncRunning = true;
-    setStatus("syncing", "Firebase: Đang đồng bộ...", "Đang kết nối Cloud...");
-    try {
-      const response = await window.qlkhOwnerFetch(FIREBASE_DB_URL, {
-        method: "GET", cache: "no-store", headers: { Accept: "application/json" }
-      });
-      if (!response.ok) throw new Error("Mất kết nối HTTP " + response.status);
-      const data = await response.json();
-      if (!data || typeof data !== "object") throw new Error("Chưa có dữ liệu Firebase");
-
-      latestRemoteData = data;
-      const signature = JSON.stringify(Object.keys(data).sort().map(function (key) {
-        const item = data[key] || {};
-        return [key, item.daXuLy === true, item.ngayXuLy || ""];
-      }));
-
-      let needRefresh = false;
-
-      if (signature !== lastRemoteSignature) {
-        applyingRemote = true;
-        try {
-          const rows = doc.querySelectorAll("tr");
-
-          Object.keys(data).forEach(function (firebaseKey) {
-            const item = data[firebaseKey];
-            if (!item || typeof item !== "object") return;
-            const customerId = onlyDigits(getCustomerId(firebaseKey, item));
-            if (!customerId) return;
-            const isDone = item.daXuLy === true;
-
-            // 1. Nếu khách hàng đang hiển thị trên bảng (Khớp thông minh: CIF chính xác HOẶC Tên + Số tiền)
-            rows.forEach(function (row) {
-              const rowText = normalizeText(row.innerText || row.textContent);
-              const rowDigits = onlyDigits(rowText);
-              const custName = normalizeText(item.tenKhachHang || "");
-              const amountDigits = onlyDigits(item.tongTien || item.tienGoc || "");
-
-              const idMatch = customerId && rowDigits.includes(customerId);
-              const nameMatch = custName && custName.length >= 4 && rowText.includes(custName);
-              const moneyMatch = amountDigits && amountDigits.length >= 5 && rowDigits.includes(amountDigits);
-              const isMatch = idMatch || (nameMatch && (!amountDigits || moneyMatch)) || (nameMatch && custName.length >= 8);
-
-              if (isMatch) {
-                const cb = row.querySelector("input[type='checkbox']");
-                if (cb) {
-                  if (isDone && !cb.checked) {
-                    cb.click();
-                  } else if (!isDone && cb.checked) {
-                    cb.click();
-                  }
-                }
-              }
-            });
-
-            // 2. Nếu khách hàng bị bấm Undo [Bỏ] bên Telegram
-            if (!isDone) {
-              const cleaned1 = restoreInLocalStorage(window.localStorage, customerId);
-              const cleaned2 = win && win.localStorage ? restoreInLocalStorage(win.localStorage, customerId) : false;
-              if (cleaned1 || cleaned2) {
-                needRefresh = true;
-              }
-            }
-          });
-
-          // Tải lại bảng nếu vừa hoàn tác thành công khách hàng bị ẩn
-          if (needRefresh) {
-            try {
-              if (win) {
-                win.dispatchEvent(new StorageEvent("storage", { key: PAID_KEY }));
-              }
-            } catch (e) {}
-
-            const activeTab = doc.querySelector(".tab.active, #tabs .tab.active, button.active");
-            if (activeTab) {
-              activeTab.click();
-            } else {
-              const filterInput = doc.querySelector("input[type='search'], select, #btnFilter");
-              if (filterInput) filterInput.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-          }
-        } finally {
-          applyingRemote = false;
-        }
-        lastRemoteSignature = signature;
-      }
-
-      bindCheckboxes();
-      const now = new Date();
-      setStatus("success", "Đồng bộ cuối: " + formatTime(now), "Dữ liệu đang khớp với Telegram");
-    } catch (error) {
-      console.error("Lỗi đồng bộ Firebase:", error);
-      setStatus(error.code==="owner-login-required"?"warning":"error", error.code==="owner-login-required"?"Firebase: Cần đăng nhập":"Firebase: Đồng bộ lỗi", error.message);
-    } finally {
-      syncRunning = false;
-    }
-  }
-
-  function observeFrame() {
-    const doc = getFrameDocument();
-    if (!doc || doc.documentElement.dataset.firebaseCloudObserver === "1") return;
-    doc.documentElement.dataset.firebaseCloudObserver = "1";
-    let timer = null;
-    const observer = new MutationObserver(function () {
-      clearTimeout(timer);
-      timer = setTimeout(bindCheckboxes, 300);
-    });
-    observer.observe(doc.body || doc.documentElement, { childList: true, subtree: true });
-  }
-
-  function startSync() {
-    createStatusBadge();
-    observeFrame();
-    bindCheckboxes();
-    if (syncTimer) clearInterval(syncTimer);
-    setTimeout(syncFromFirebase, 1500);
-    syncTimer = setInterval(syncFromFirebase, SYNC_INTERVAL_MS);
-  }
-
-  function bindFrameLoad() {
-    const frame = getIframe();
-    if (!frame || frame.dataset.firebaseCloudLoadBound === "1") return;
-    frame.dataset.firebaseCloudLoadBound = "1";
-    frame.addEventListener("load", function () {
-      lastRemoteSignature = "";
-      setTimeout(startSync, 1000);
-    });
-  }
-
-  window.addEventListener('qlkh-tab-change',()=>syncFromFirebase());
-  window.addEventListener("focus", syncFromFirebase);
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) syncFromFirebase();
-  });
-
-  function initialize() {
-    createStatusBadge();
-    bindFrameLoad();
-    startSync();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initialize, { once: true });
-  } else {
-    initialize();
-  }
+  frame?.addEventListener('load',observeStatus);
+  observeStatus();
 })();
 </script>
 
