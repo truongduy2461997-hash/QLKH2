@@ -1087,8 +1087,6 @@
           <button class="btn" onclick="openUpload()">📂 Tải/đổi file</button>
           <button class="btn btn-green" onclick="manualSaveAll()">💾 Lưu dữ liệu</button>
           <button class="btn" onclick="openPaidLog()">📋 Sổ đã xử lý</button>
-          <button class="btn" onclick="openLoanReview('diff')">⚠️ Kiểm tra chênh lệch<span id="reviewBadge"></span></button>
-          <button class="btn" onclick="openLoanReview('overdue')">🔍 Rà soát quá hạn</button>
           <button class="btn btn-danger" onclick="clearAllData()">🗑 Xóa dữ liệu</button>
         </div>
       </div>
@@ -1114,7 +1112,7 @@
     <div id="cloudStatus" class="cloud-status cloud-off" title="Firebase sẽ tự kết nối bằng mã đã lưu sẵn. Có thể bấm Kết nối mã để kết nối lại."><span class="cloud-dot"></span><span class="cloud-text">☁ Firebase: tự kết nối · ~Save</span></div>
     <div class="tabs" id="tabs">
       <button class="tab active" data-tab="today" onclick="switchTab('today',this)">✅ 1. Công việc cần xử lý</button>
-      <button class="tab" data-tab="principal" onclick="switchTab('principal',this)">📋 2. Khách hàng cần đáo hạn</button>
+      <button class="tab" data-tab="principal" onclick="switchTab('principal',this)">📋 2. Khách hàng cần đáo hạn (60 ngày)</button>
       <button class="tab" data-tab="due7" onclick="switchTab('due7',this)">⏰ 3. Tiền vay đến hạn</button>
       <button class="tab" data-tab="credit" onclick="switchTab('credit',this)">💳 4. Thẻ tín dụng</button>
       <button class="tab" data-tab="deposit" onclick="switchTab('deposit',this)">🏦 5. Tiền gửi</button>
@@ -1138,8 +1136,8 @@
     </section>
 
     <section id="tab-principal" class="panel">
-      <div class="toolbar"><div class="toolbar-left"><button class="btn" onclick="exportPrincipal()">⬇ Xuất DS đến hạn gốc</button></div><div class="toolbar-right"><input id="principalSearch" type="text" placeholder="🔍 Tên KH / HĐ / CBTD" oninput="scheduleTabRender('principal')"><select id="principalStatus" onchange="scheduleTabRender('principal')"><option value="all">Tất cả trạng thái</option><option value="over">Quá hạn</option><option value="today">Đến hạn hôm nay</option><option value="soon7">≤ 7 ngày</option><option value="soon30">≤ 30 ngày</option></select><select id="principalSort" onchange="scheduleTabRender('principal')"><option value="date_asc">Ngày trả vốn gần nhất</option><option value="amount_desc">Gốc lớn trước</option><option value="name_asc">Tên KH A→Z</option></select></div></div>
-      <div id="principalMetrics" class="metrics"></div><div id="principalEmpty" class="empty-state" style="display:none"></div><div class="table-wrap" id="principalWrap" style="display:none"><table><thead><tr><th>Đã TT</th><th>#</th><th>Mã KH</th><th>Khách hàng</th><th>Số HĐ</th><th>Loại vay</th><th>CBTD</th><th style="text-align:right">Dư nợ</th><th>Ngày trả vốn</th><th style="text-align:right">Gốc đến hạn</th><th>Còn ngày</th><th>Trạng thái</th></tr></thead><tbody id="principalBody"></tbody></table></div><div id="principalFooter" class="footer-info"></div>
+      <div class="toolbar"><div class="toolbar-left"><button class="btn" onclick="exportPrincipal()">⬇ Xuất DS đến hạn gốc</button></div><div class="toolbar-right"><input id="principalSearch" type="text" placeholder="🔍 Tên KH / HĐ / CBTD" oninput="scheduleTabRender('principal')"><select id="principalStatus" onchange="scheduleTabRender('principal')"><option value="all">Quá hạn và ≤ 60 ngày</option><option value="over">Quá hạn</option><option value="today">Đến hạn hôm nay</option><option value="soon7">≤ 7 ngày</option><option value="soon30">≤ 30 ngày</option></select><select id="principalSort" onchange="scheduleTabRender('principal')"><option value="date_asc">Ngày trả vốn gần nhất</option><option value="amount_desc">Gốc lớn trước</option><option value="name_asc">Tên KH A→Z</option></select></div></div>
+      <div id="principalMetrics" class="metrics"></div><div id="principalPaidInfo" style="margin:6px 0;font-size:12px;line-height:1.65"></div><div id="principalEmpty" class="empty-state" style="display:none"></div><div class="table-wrap" id="principalWrap" style="display:none"><table><thead><tr><th>Đã TT</th><th>#</th><th>Mã KH</th><th>Khách hàng</th><th>Số HĐ</th><th>Loại vay</th><th>CBTD</th><th style="text-align:right">Dư nợ</th><th>Ngày trả vốn</th><th style="text-align:right">Gốc đến hạn</th><th>Còn ngày</th><th>Trạng thái</th></tr></thead><tbody id="principalBody"></tbody></table></div><div id="principalFooter" class="footer-info"></div>
     </section>
 
     <section id="tab-due7" class="panel">
@@ -1505,23 +1503,29 @@ function trackedFutureDueRows(rangeDays=30,includePaid=false){
   });
 }
 function trackedDueEditorForRow(row){
-  const entries=(row.components||[]).filter(c=>{
-    const e=overdueTrackerStore()[c.trackerKey||c.key];
-    return e&&e.status==='open'&&(c.overdueUnknown||c.days===null||c.days<0);
-  }).map(c=>overdueTrackerStore()[c.trackerKey||c.key]);
-  if(!entries.length)return '';
-  const keys=[...new Set(entries.map(e=>e.key))];
-  const manual=entries.map(trackedScheduledDays).find(x=>x!==null&&x!==undefined);
-  return '<div class="small" style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">'
-    +'<label>Số ngày QH</label><input class="edit-input mono" type="number" min="0" max="99999" inputmode="numeric" style="width:82px;min-width:82px" placeholder="Nhập lần đầu" value="'+(manual===undefined?'':manual)+'"'
-    +' title="Nhập số ngày trễ hạn thực tế. Hệ thống sẽ tự cộng theo thời gian và giữ tới khi đánh dấu đã thanh toán." onchange="updateDue7TrackedDays(\''+jsq(keys.join('||'))+'\',this.value)">'
-    +'</div>';
+  const groups=new Map(), store=overdueTrackerStore();
+  for(const c of row.components||[]){
+    const e=store[c.trackerKey||c.key];
+    if(!e||!(e.status==='open'||overduePaymentConflict(e.key)))continue;
+    if(!(c.overdueUnknown||c.days===null||c.days<0||due7ComponentFromExcelOverdue(c)||trackedScheduledDays(e)!==null))continue;
+    const days=trackedScheduledDays(e);
+    const scope=JSON.stringify([e.contract||e.key,e.source,days,e.firstDueDate||e.nextScheduledDate]);
+    if(!groups.has(scope))groups.set(scope,{days,contract:e.contract,keys:new Set(),kinds:new Set()});
+    const g=groups.get(scope);g.keys.add(e.key);g.kinds.add(c.kind);
+  }
+  return [...groups.values()].map(g=>{
+    const label=groups.size>1?[g.contract,...g.kinds].filter(Boolean).join(' · ')+' · ':'';
+    return `<label class="small" style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:5px">${html(label)}Số ngày QH
+      <input type="text" inputmode="numeric" maxlength="5" class="edit-input mono" style="width:80px;min-width:80px" placeholder="0–99999" value="${g.days??''}" data-due-keys="${attr([...g.keys].join('||'))}"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}" onchange="if(!updateDue7TrackedDays(this.dataset.dueKeys,this.value))this.value=this.defaultValue"></label>`;
+  }).join('');
 }
 function updateDue7TrackedDays(keys,value){
-  updateOverdueDays(keys,value);
-  if(currentTab!=='overdue')renderActiveTab();
+  if(!updateOverdueDays(keys,value))return;
+  renderActiveTab();
+  traceLoan('Lưu số ngày quá hạn',String(keys).split('||').length+' mục · '+(String(value).trim()||'đã xóa'));
+  return true;
 }
-
 function overdueEntryForLoan(r,kind){return overdueTrackerStore()[overdueTrackerKey(r,kind)]||null}
 
 function linkedLoanPaidKeys(keys){
@@ -1562,9 +1566,23 @@ function overdueTrackedDays(r,kind){
   const elapsed=Math.max(0,(dateOrdinal(todayDate())??0)-(dateOrdinal(e.baseAsOfDate||e.firstSeenDate||todayDate())??0));
   return base+elapsed;
 }
+function mergeOverdueDays(a,b){
+  const merged=mergeByUpdatedAt(a,b);
+  for(const [key,row] of Object.entries(merged)){
+    const left=a?.[key],right=b?.[key];
+    const edit=(Date.parse(left?.daysEditedAt)||0)>(Date.parse(right?.daysEditedAt)||0)?left:right;
+    if(edit?.daysEditedAt&&edit!==row)merged[key]={...row,baseDays:edit.baseDays,baseAsOfDate:edit.baseAsOfDate,daysEditedAt:edit.daysEditedAt};
+  }
+  return merged;
+}
 function saveOverdueTrackerStore(store,reason,cloudDirty=true){
   perf.overdueCache=normalizeOverdueTracker(store);
-  storageSet(OVERDUE_KEY,perf.overdueCache);
+  if(!storageSet(OVERDUE_KEY,perf.overdueCache)&&cloudDirty){
+    perf.overdueCache=null;
+    traceLoan('Lỗi lưu sổ quá hạn','Không ghi được bộ nhớ trình duyệt','ERROR');
+    alert('Không lưu được sổ quá hạn trên máy. Hãy kiểm tra dung lượng trình duyệt và trạng thái Firebase.');
+    return false;
+  }
   invalidateActionCache();
   if(cloudDirty)markCloudDirty(reason||'cập nhật sổ quá hạn');
   return perf.overdueCache;
@@ -1686,12 +1704,13 @@ function overdueLedgerContractRows(){
 }
 function overdueLedgerSummary(cbtd){const all=overdueLedgerContractRows(),contracts=cbtd?all.filter(x=>(x.cbtds||[]).some(name=>sameOfficerName(name,cbtd))):all,open=contracts.reduce((s,x)=>s+(x.entryKeys||[]).length,0),customers=new Set(contracts.map(x=>x.maKH||norm(x.name||''))).size,total=contracts.reduce((s,x)=>s+Number(x.amount||0),0),unknown=contracts.filter(x=>x.currentDays===null).length;return {rows:contracts,open,contracts:contracts.length,customers,total,unknown}}
 function updateOverdueDays(keys,value){
-  const store=overdueTrackerStore(),wanted=String(keys||'').split('||').filter(Boolean),found=wanted.filter(key=>store[key]); if(!found.length)return alert('Không tìm thấy khoản quá hạn.');
+  const store={...overdueTrackerStore()},wanted=String(keys||'').split('||').filter(Boolean),found=wanted.filter(key=>store[key]); if(!found.length)return alert('Không tìm thấy khoản quá hạn.');
   const raw=String(value??'').trim();
+  if(raw!==''&&!/^\d{1,5}$/.test(raw))return alert('Nhập số ngày nguyên từ 0 đến 99999.');
   const now=new Date().toISOString(),today=dkey(todayDate());
   if(raw==='')found.forEach(key=>{store[key]={...store[key],baseDays:null,baseAsOfDate:today,updatedAt:now}});
-  else{const n=Math.round(Number(raw.replace(/\D+/g,'')));if(!Number.isFinite(n)||n<0||n>99999)return alert('Số ngày quá hạn không hợp lệ.');found.forEach(key=>{store[key]={...store[key],baseDays:n,baseAsOfDate:today,status:'open',updatedAt:now}});}
-  // Khi Excel báo số dư QH cho kỳ đã lưu, lưu số ngày Chồng nhập ở cả kỳ gốc,
+  else{const n=Math.round(Number(raw.replace(/\D+/g,'')));if(!Number.isFinite(n)||n<0||n>99999)return alert('Số ngày quá hạn không hợp lệ.');found.forEach(key=>{store[key]={...store[key],baseDays:n,baseAsOfDate:today,updatedAt:now}});}
+  // Ghi lại mốc vừa nhập cho kỳ gốc tương ứng nếu kỳ đó chưa có mốc riêng,
   // để kỳ ấy không bị mất mốc khi Excel chuyển sang kỳ mới.
   if(raw!==''){
     const n=Math.round(Number(raw.replace(/\D+/g,'')));
@@ -1700,11 +1719,13 @@ function updateOverdueDays(keys,value){
       const previous=store[key];
       if(!previous||previous.source!=='scheduled_due'||alreadyEdited.has(key)||previous.status!=='open')return;
       if(previous.baseDays!==null&&previous.baseDays!==undefined&&previous.baseDays!=='')return;
-      store[key]={...previous,baseDays:n,baseAsOfDate:today,updatedAt:now};
+      store[key]={...previous,baseDays:n,baseAsOfDate:today,daysEditedAt:now,updatedAt:now};
     });
   }
-  saveOverdueTrackerStore(store,'cập nhật số ngày quá hạn');
+  for(const key of found)store[key].daysEditedAt=now;
+  if(saveOverdueTrackerStore(store,'cập nhật số ngày quá hạn')===false)return false;
   renderOverdueLedger();
+  return true;
 }
 function updateOverdueWorkflowStatus(keys,value){
   const workflowStatus=normalizeOverdueWorkflowStatus(value),store=overdueTrackerStore(),wanted=String(keys||'').split('||').filter(Boolean),now=new Date().toISOString();let changed=false;
@@ -2489,10 +2510,16 @@ function renderLoanReview(){
     '<p>'+(!state.loans.length&&!history?'Chưa có dữ liệu vay.':query||day?'Không có kết quả phù hợp.':history?'Chưa có hoạt động được ghi.':reviewMode==='diff'?'Không phát hiện khoản bị ẩn hoặc mâu thuẫn trong phạm vi quá hạn và 7 ngày tới.':'LN80 không có số tiền quá hạn.')+'</p>';
 }
 function refreshLoanAlerts(){
-  const badge=$('reviewBadge');
-  if(!badge)return;
-  const count=loanReviewRows(false).length;
-  badge.textContent=count?' ('+count+')':'';
+  const rows=loanReviewRows(false,true);
+  const hidden=rows.filter(r=>r.restore).length;
+  const restored=rows.filter(r=>r.action.startsWith('Đã hiện lại')).length;
+  const missing=rows.filter(r=>r.hidden&&!r.restore).length;
+  const overdue=new Set(state.loans.filter(r=>hasPrincipalOverdue(r)||hasInterestOverdue(r)).map(r=>r.contract)).size;
+  const detail=overdue+' LD có QH · '+hidden+' mục đã tích · '+restored+' hiện lại theo LN80 · '+missing+' thiếu khác';
+  if(refreshLoanAlerts.last!==detail){
+    refreshLoanAlerts.last=detail;
+    traceLoan('Tự đối chiếu khoản vay',detail,missing?'WARN':'INFO');
+  }
   if($('loanReview').open)renderLoanReview();
 }
 $('reviewList').onclick=event=>{
@@ -2687,13 +2714,25 @@ function renderToday(){renderBirthdayUpcoming();const rows=applyToday(); const t
 // ===== 6. LOGIC TAB 2: KHÁCH HÀNG CẦN ĐÁO HẠN =====
 function principalBaseRows(filterPaid=true){
   return state.loans.filter(isBusinessLoan).filter(isShortTermLoanUnderOneYear)
-    .flatMap(r=>loanDueComponents(r,loanDueParts(r,Infinity))
-      .filter(c=>c.principal>0)
+    .flatMap(r=>loanDueComponents(r,loanDueParts(r,60))
+      .filter(c=>c.principal>0&&(c.principalPart==='overdue'||(c.days!=null&&c.days<=60)))
       .map(c=>({...r,raw:r,kind:'Gốc',days:c.days,dueDate:c.dueDate,principal:c.principal,interest:0,need:c.amount,paidKey:c.key})))
     .filter(r=>!filterPaid||(!isLoanPaid(r.paidKey,r.raw)&&!isOverdueTrackerPaidKey(r.paidKey)));
 }
-function applyPrincipal(){let rows=principalBaseRows(); const q=norm($('principalSearch')?.value||''),cb=officerFilterValue('principalCBTD'),st=$('principalStatus')?.value||'all',sort=$('principalSort')?.value||'date_asc'; if(q)rows=rows.filter(x=>norm(`${x.maKH} ${x.name} ${x.contract} ${x.cbtd}`).includes(q)); if(cb)rows=rows.filter(x=>sameOfficerName(x.cbtd,cb)); if(st==='over')rows=rows.filter(x=>x.days!==null&&x.days<0); if(st==='today')rows=rows.filter(x=>x.days===0); if(st==='soon7')rows=rows.filter(x=>x.days!==null&&x.days>=0&&x.days<=7); if(st==='soon30')rows=rows.filter(x=>x.days!==null&&x.days>=0&&x.days<=30); let cmp; if(sort==='amount_desc')cmp=(a,b)=>((b.principal||0)-(a.principal||0))||cmpNameAsc(a,b); else if(sort==='name_asc')cmp=cmpNameAsc; else cmp=(a,b)=>((a.days??99999)-(b.days??99999))||cmpNameAsc(a,b); return sortKeepCustomerTogether(rows,cmp)}
-function renderPrincipal(){const rows=applyPrincipal(); const totalPrincipal=rows.reduce((s,x)=>s+(x.principal||0),0), totalOutstanding=[...new Set(rows.map(x=>x.raw))].reduce((s,x)=>s+(x.outstanding||0),0), khCount=new Set(rows.map(x=>x.maKH||norm(x.name||''))).size, over=rows.filter(x=>x.days!==null&&x.days<0).length, today=rows.filter(x=>x.days===0).length, soon7=rows.filter(x=>x.days!==null&&x.days>0&&x.days<=7).length, soon30=rows.filter(x=>x.days!==null&&x.days>7&&x.days<=30).length; if($('principalMetrics'))$('principalMetrics').innerHTML=`<div class="metric"><div class="metric-lbl">📋 Khách đáo hạn gốc</div><div class="metric-val red">${khCount}</div><div class="metric-sub">${rows.length} hợp đồng/dòng</div></div><div class="metric"><div class="metric-lbl">🔴 Quá hạn</div><div class="metric-val red">${over}</div><div class="metric-sub">Đến hạn hôm nay ${today}</div></div><div class="metric"><div class="metric-lbl">🟠 Sắp đến hạn</div><div class="metric-val amber">${soon7}</div><div class="metric-sub">≤7 ngày · 8-30 ngày: ${soon30}</div></div><div class="metric"><div class="metric-lbl">💵 Gốc đến hạn</div><div class="metric-val blue" style="font-size:17px">${moneyShort(totalPrincipal)}</div><div class="metric-sub">${moneyShort(totalPrincipal)}</div></div><div class="metric"><div class="metric-lbl">💳 Dư nợ liên quan</div><div class="metric-val green" style="font-size:17px">${moneyShort(totalOutstanding)}</div><div class="metric-sub">Theo dòng đang lọc</div></div>`; const empty=$('principalEmpty'),wrap=$('principalWrap'),body=$('principalBody'); if(!rows.length){empty.style.display='block';wrap.style.display='none';empty.textContent='Không có hồ sơ vay kinh doanh ngắn hạn dưới 1 năm đến hạn gốc theo bộ lọc hiện tại, hoặc đã được tích thanh toán.'; $('principalFooter').textContent='';return} empty.style.display='none';wrap.style.display='block'; body.innerHTML=rows.map((r,i)=>{const loanIdx=state.loans.indexOf(r.raw||r);return `<tr class="${r.days!==null&&r.days<=7?(r.days<0?'row-over':'row-soon'):''}"><td class="center"><input class="paid-check" type="checkbox" onchange="setPrincipalPaid('${jsq(r.paidKey)}',this.checked)"></td><td class="center">${i+1}</td><td class="mono">${html(r.maKH||'—')}</td><td style="font-weight:700">${html(r.name||'—')}</td><td class="mono">${html(r.contract||'—')}</td><td>${html(r.loanType||'Kinh doanh')}</td><td>${html(r.cbtd||'—')}</td><td class="num">${r.outstanding===null?'—':money(r.outstanding||0)}</td><td>${fmtDate(r.dueDate)}</td><td class="num">${money(r.principal||0)}</td><td>${r.days!==null&&r.days<=7?`<span class="due-red-text">${dayText(r.days)}</span>`:dayText(r.days)}</td><td>${statusBadge(r.days)}</td></tr>`}).join(''); $('principalFooter').textContent=`Hiển thị ${rows.length} dòng vay kinh doanh ngắn hạn dưới 1 năm${quickFilterSuffix()} · Có thể sửa trực tiếp cột Dư nợ; dữ liệu này dùng chung cho Tab 1 và Tab 3. Dòng có Vốn quá hạn sẽ tự tính đúng kỳ quá hạn.`}
+function applyPrincipal(rows=principalBaseRows()){ const q=norm($('principalSearch')?.value||''),cb=officerFilterValue('principalCBTD'),st=$('principalStatus')?.value||'all',sort=$('principalSort')?.value||'date_asc'; if(q)rows=rows.filter(x=>norm(`${x.maKH} ${x.name} ${x.contract} ${x.cbtd}`).includes(q)); if(cb)rows=rows.filter(x=>sameOfficerName(x.cbtd,cb)); if(st==='over')rows=rows.filter(x=>x.days===null||x.days<0); if(st==='today')rows=rows.filter(x=>x.days===0); if(st==='soon7')rows=rows.filter(x=>x.days!==null&&x.days>=0&&x.days<=7); if(st==='soon30')rows=rows.filter(x=>x.days!==null&&x.days>=0&&x.days<=30); let cmp; if(sort==='amount_desc')cmp=(a,b)=>((b.principal||0)-(a.principal||0))||cmpNameAsc(a,b); else if(sort==='name_asc')cmp=cmpNameAsc; else cmp=(a,b)=>((a.days??99999)-(b.days??99999))||cmpNameAsc(a,b); return sortKeepCustomerTogether(rows,cmp)}
+function renderPrincipal(){
+  const all=principalBaseRows(false);
+  const candidates=applyPrincipal(all);
+  const paid=[],rows=[];
+  for(const x of candidates)(isLoanPaid(x.paidKey,x.raw)||isOverdueTrackerPaidKey(x.paidKey)?paid:rows).push(x);
+  const info=$('principalPaidInfo');
+  const excluded=all.length-candidates.length;
+  info.innerHTML=(excluded?'Bộ lọc đang loại '+excluded+' dòng trong phạm vi 60 ngày. ':'')+
+    (paid.length?`<details open><summary>Đã tích thanh toán · ${paid.length} dòng không tính vào tổng cần thu</summary>`+
+    paid.map(x=>`<div>${html(x.maKH)} · ${html(x.name)} · ${html(x.contract)} · ${x.dueDate?fmtDate(x.dueDate):'Quá hạn'} · ${money(x.principal)} <button class="btn" data-key="${attr(x.paidKey)}" onclick="restorePaidItem('loan',this.dataset.key)">Khôi phục</button></div>`).join('')+'</details>':'');
+  const stats=all.length+' dòng Excel · '+excluded+' ngoài bộ lọc · '+paid.length+' đã tích · '+rows.length+' cần thu';
+  if(renderPrincipal.last!==stats){renderPrincipal.last=stats;traceLoan('Đáo hạn 60 ngày',stats)}
+   const totalPrincipal=rows.reduce((s,x)=>s+(x.principal||0),0), totalOutstanding=[...new Set(rows.map(x=>x.raw))].reduce((s,x)=>s+(x.outstanding||0),0), khCount=new Set(rows.map(x=>x.maKH||norm(x.name||''))).size, over=rows.filter(x=>x.days===null||x.days<0).length, today=rows.filter(x=>x.days===0).length, soon7=rows.filter(x=>x.days!==null&&x.days>0&&x.days<=7).length, soon30=rows.filter(x=>x.days!==null&&x.days>7&&x.days<=30).length; if($('principalMetrics'))$('principalMetrics').innerHTML=`<div class="metric"><div class="metric-lbl">📋 Khách đáo hạn gốc</div><div class="metric-val red">${khCount}</div><div class="metric-sub">${rows.length} hợp đồng/dòng</div></div><div class="metric"><div class="metric-lbl">🔴 Quá hạn</div><div class="metric-val red">${over}</div><div class="metric-sub">Đến hạn hôm nay ${today}</div></div><div class="metric"><div class="metric-lbl">🟠 Sắp đến hạn</div><div class="metric-val amber">${soon7}</div><div class="metric-sub">≤7 ngày · 8–30 ngày: ${soon30} · 31–60 ngày: ${rows.filter(x=>x.days>30&&x.days<=60).length}</div></div><div class="metric"><div class="metric-lbl">💵 Gốc đến hạn</div><div class="metric-val blue" style="font-size:17px">${moneyShort(totalPrincipal)}</div><div class="metric-sub">${moneyShort(totalPrincipal)}</div></div><div class="metric"><div class="metric-lbl">💳 Dư nợ liên quan</div><div class="metric-val green" style="font-size:17px">${moneyShort(totalOutstanding)}</div><div class="metric-sub">Theo dòng đang lọc</div></div>`; const empty=$('principalEmpty'),wrap=$('principalWrap'),body=$('principalBody'); if(!rows.length){empty.style.display='block';wrap.style.display='none';empty.textContent='Không có hồ sơ vay kinh doanh ngắn hạn dưới 1 năm đến hạn gốc theo bộ lọc hiện tại, hoặc đã được tích thanh toán.'; $('principalFooter').textContent='';return} empty.style.display='none';wrap.style.display='block'; body.innerHTML=rows.map((r,i)=>{const loanIdx=state.loans.indexOf(r.raw||r);return `<tr class="${r.days!==null&&r.days<=7?(r.days<0?'row-over':'row-soon'):''}"><td class="center"><input class="paid-check" type="checkbox" onchange="setPrincipalPaid('${jsq(r.paidKey)}',this.checked)"></td><td class="center">${i+1}</td><td class="mono">${html(r.maKH||'—')}</td><td style="font-weight:700">${html(r.name||'—')}</td><td class="mono">${html(r.contract||'—')}</td><td>${html(r.loanType||'Kinh doanh')}</td><td>${html(r.cbtd||'—')}</td><td class="num">${r.outstanding===null?'—':money(r.outstanding||0)}</td><td>${fmtDate(r.dueDate)}</td><td class="num">${money(r.principal||0)}</td><td>${r.days!==null&&r.days<=7?`<span class="due-red-text">${dayText(r.days)}</span>`:dayText(r.days)}</td><td>${r.days===null?'<span class="badge badge-red">Quá hạn · chưa rõ ngày</span>':r.days>30?'<span class="badge badge-blue">31–60 ngày</span>':statusBadge(r.days)}</td></tr>`}).join(''); $('principalFooter').textContent=`Hiển thị ${rows.length} dòng vay kinh doanh ngắn hạn dưới 1 năm${quickFilterSuffix()} · Gốc quá hạn và đến hạn trong 60 ngày theo Excel.`}
 
 
 // ===== 7. LOGIC TAB 3: TIỀN VAY ĐẾN HẠN =====
@@ -2879,6 +2918,15 @@ function openDue7PaidLog(){
   renderPaidLog();
 }
 function renderDue7(){
+  // Giữ ô đang gõ khi có bản cập nhật nền. Sau khi rời ô, dựng lại bảng.
+  const editing=document.activeElement;
+  if(editing?.dataset?.dueKeys&&editing.value!==editing.defaultValue){
+    if(!editing.dataset.deferred){
+      editing.dataset.deferred='1';
+      editing.addEventListener('blur',()=>setTimeout(()=>{if(currentTab==='due7')renderDue7()},0),{once:true});
+    }
+    return;
+  }
   const rangeDays=due7RangeDays();
   const rows=applyDue7();
   const cb=officerFilterValue('due7CBTD');
@@ -3652,7 +3700,7 @@ function mergeCloudPayloadLatest(remote,local){
 
   const mPaid=cleanPrincipalSpreadPaidStore(mergePaidStoreByUpdatedAt(rPaid, lPaid));
   const mNotes=mergeByUpdatedAt(rNotes, lNotes);
-  const mOverdue=mergeByUpdatedAt(rOverdue, lOverdue);
+  const mOverdue=mergeOverdueDays(rOverdue, lOverdue);
   const mDebt=mergeByUpdatedAt(rDebt, lDebt);
   const mUI={...rUI, ...lUI};
 
@@ -3689,7 +3737,7 @@ function applyCloudPayload(data,source){
 
   if(paidObj&&typeof paidObj==='object')storageSet(PAID_KEY,cleanPrincipalSpreadPaidStore(mergePaidStoreByUpdatedAt(paidStore(),paidObj)));
   if(notesObj&&typeof notesObj==='object')storageSet(NOTE_KEY,mergeByUpdatedAt(notesStore(),notesObj));
-  if(overdueObj&&typeof overdueObj==='object')saveOverdueTrackerStore(mergeByUpdatedAt(overdueTrackerStore(),overdueObj),'đồng bộ sổ quá hạn từ cloud',false);
+  if(overdueObj&&typeof overdueObj==='object')saveOverdueTrackerStore(mergeOverdueDays(overdueTrackerStore(),overdueObj),'đồng bộ sổ quá hạn từ cloud',false);
   rebuildRuntimeIndexes();
   syncOverdueTrackerFromLoans(false);
   captureScheduledDueLedger(state.loans,false);
@@ -3783,6 +3831,98 @@ function connectDiagnosticStore(){
   }
   parentLog.attachCloud({
     scope,
+    async checkLD(text,showMap){
+function parse(x){
+ const obj=typeof x==='string'?JSON.parse(x):x;
+ if(!obj||typeof obj!=='object'||Array.isArray(obj))throw Error('format');
+ return obj;
+}
+function describe(data,items){
+ const paid=parse(data.paidJSON??data.paid), tracker=parse(data.overdueTrackerJSON??data.overdueTracker??{});
+ const loan=parse(paid.loan??{});
+ const date=x=>/^\d{4}-\d\d-\d\d$/.test(x)?x:'?';
+ const when=r=>{const t=Date.parse(r?.updatedAt||r?.paidAt||r?.at||'');return isFinite(t)?new Date(t).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):'?'};
+ const lines=[];
+ for(const [i,[ld,due]] of items.entries()){
+   const matches=k=>k.split('|').some(v=>[ld,'HD:'+ld].includes(v.trim().toUpperCase()));
+   const receipts=Object.entries(loan).filter(([k,v])=>matches(k)||String(v?.contract||'').trim().toUpperCase()===ld);
+   const ledger=Object.entries(tracker).filter(([k,v])=>matches(k)||String(v?.contract||'').trim().toUpperCase()===ld);
+   const isTarget=k=>{const f=k.split('|');return !!due&&f[0]==='loan'&&f[1]==='Gốc'&&(f[2]||'').toUpperCase()===ld&&f[5]===due};
+   const latest=receipts.filter(([k])=>isTarget(k)).sort((a,b)=>paidTime(b[1])-paidTime(a[1]))[0]?.[1];
+   const held=ledger.some(([k,v])=>isTarget(k)&&['paid','paid_waiting_clear'].includes(v.status));
+   const group=Object.values(paid.today||{}).some(v=>isActivePaidEntry(v)&&Array.isArray(v.loanKeys)&&v.loanKeys.some(isTarget));
+   if(!due)lines.push('LD '+(i+1)+' · Thiếu ngày trả gốc, chưa thể kết luận theo kỳ');
+   else lines.push('LD '+(i+1)+' · Gốc '+due+' · '+(latest&&isActivePaidEntry(latest)?'CÓ DẤU ĐÃ TRẢ':latest?'Đã khôi phục':'Không thấy dấu trả gốc')+' · Sổ theo dõi '+(held?'đánh dấu đã trả':'không đánh dấu')+(group?' · Có trong nhóm đã tích':''));
+   for(const [k,r] of receipts){
+     const f=k.split('|'),kind=['Gốc','Lãi','Gốc QH','Lãi QH'].includes(f[1])?f[1]:f[0]==='overdue'?'Quá hạn':'Khóa cũ';
+     const origin=({today:'Tab 1',principal:'Tab 2',tab2_tab3:'Tab 2/3',overdue_ledger:'Sổ quá hạn',principal_clean_fix:'Sửa dấu tích cũ'})[r.source]||'khác';
+     lines.push('  '+kind+' '+date(f[0]==='overdue'?f[4]:f[5])+' · '+(isActivePaidEntry(r)?'đã tích':'đã bỏ tích')+' · '+origin+' · '+when(r));
+   }
+   for(const [k,r] of ledger)if(['paid','paid_waiting_clear'].includes(r.status))lines.push('  Sổ theo dõi · '+(r.kind==='principal'?'Gốc':r.kind==='interest'?'Lãi':'?')+' · '+date(r.firstDueDate||r.nextScheduledDate)+' · đã tích · '+when(r));
+ }
+ return lines.join('\n');
+}
+
+      const unique=new Map(),notes=[];
+      const code=r=>String(r.contract||'').trim().toUpperCase();
+      const add=(ld,due)=>unique.set(ld+'|'+due,[ld,due]);
+      for(const [i,line] of text.trim().split(/\r?\n/).entries()){
+        const value=line.trim().toUpperCase();
+        const fail=code=>{throw Object.assign(Error(code),{code,line:i+1})};
+        if(!value)continue;
+        if(/^\d+$/.test(value)){
+          const rows=state.loans.filter(r=>String(r.maKH??'').trim()===value);
+          const contracts=new Set();
+          let invalid=0;
+          for(const r of rows){
+            const ld=code(r);
+            if(!ld){invalid++;continue}
+            contracts.add(ld);
+            add(ld,dkey(r.vonDate)||'');
+          }
+          notes.push('Dòng '+(i+1)+' · '+contracts.size+' LD trong Excel'+(invalid?' · '+invalid+' dòng thiếu mã LD':''));
+          continue;
+        }
+        const m=value.match(/^(LD[A-Z0-9-]+)(?:\s+(\d\d)\/(\d\d)\/(\d{4}))?$/);
+        if(!m)fail('ld-input');
+        if(!m[2]){
+          const dates=new Set(state.loans.filter(r=>code(r)===m[1]).map(r=>dkey(r.vonDate)).filter(Boolean));
+          if(dates.size!==1)fail('ld-date');
+          add(m[1],[...dates][0]);
+        }else{
+          const day=m[4]+'-'+m[3]+'-'+m[2];
+          if(!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)fail('ld-input');
+          add(m[1],day);
+        }
+      }
+      const items=[...unique.values()];
+      if(!items.length)throw Object.assign(Error('empty'),{code:notes.length?'ld-empty':'ld-input',line:1});
+      const count=new Set(items.map(([k])=>k)).size;
+      function checkSession(){
+        if(!cloudState.ready||scope!==cloudState.docId||!cloudAuthValid(mods.auth.currentUser))throw Error('auth');
+      }
+      checkSession();
+      const root=cloudState.docRef;
+      const snap=await mods.getDocFromServer(root);
+      if(!snap.exists())throw Error('root');
+      const data=await cloudHydrateState(snap.data(),r=>{checkSession();return mods.getDocFromServer(r)},root);
+      checkSession();
+      const remote=describe(data,items);
+      const all=principalBaseRows(false),open=principalBaseRows(),shown=applyPrincipal();
+      const summary=items.map(([ld,due],i)=>{
+        const match=r=>String(r.contract).trim().toUpperCase()===ld;
+        const same=r=>match(r)&&dkey(r.dueDate)===due;
+        const r=state.loans.find(match);
+        const why=!due?'Thiếu ngày trả gốc trong Excel':shown.some(same)?'Đang hiện':open.some(same)?'Bị lọc bởi CBTD, tìm kiếm hoặc trạng thái':
+          all.some(same)?'Đang ẩn do trạng thái đã trả trên máy':!r?'Không có LD trong dữ liệu đang dùng':
+          !isBusinessLoan(r)||!isShortTermLoanUnderOneYear(r)?'Ngoài nhóm kinh doanh dưới 1 năm':
+          dkey(r.vonDate)!==due?'Ngày trả gốc trong dữ liệu khác ngày nhập':daysDiff(due)>60?'Còn hơn 60 ngày':'Không có gốc đủ điều kiện';
+        return 'LD '+(i+1)+' · '+why;
+      }).join('\n');
+      const local=describe({paid:paidStore(),overdueTracker:overdueTrackerStore()},items);
+      showMap?.(items.map(([ld,due],i)=>'LD '+(i+1)+' · '+ld+' · '+(due?due.split('-').reverse().join('/'):'Chưa có ngày')).join('\n'));
+      return [count+' LD · '+items.length+' mục đối chiếu',...notes,'Tab 2 trên máy'].join('\n')+'\n'+summary+'\n\nFirebase · '+new Date().toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})+'\n'+remote+'\n\nMáy này\n'+local;
+    },
     async read(day){return unpack(await mods.getDocFromServer(ref(day)),day)},
     async save(day,batch){
       const target=ref(day);
@@ -4120,7 +4260,7 @@ function renderToday(){
 function exportToday(){const rows=applyToday(); xlsxDownload('tab_1_cong_viec_hom_nay.xlsx',['Loại việc','Ưu tiên','Mã KH','Khách hàng','SĐT','CBTD/phụ trách','Ngày cần xử lý','Còn/quá hạn','Số tiền','Chi tiết','Gợi ý hành động'],rows.map(x=>[x.kindLabel,x.priorityLabel,x.maKH,x.name,x.phone,x.cbtd,fmtDate(x.dueDate),dayText(x.minDays),x.amount||0,x.detail||'',x.actionText||'']),'Tab 1')}
 
 function performanceHealth(){return {version:VERSION,data:{loans:state.loans.length,customers:state.customers.length,deposits:state.deposits.length,creditCards:state.creditCards.length,renewals:state.renewals.length,insurances:state.insurances.length},cache:{dataEpoch:perf.dataEpoch,paidEpoch:perf.paidEpoch,customerByMa:perf.customerByMa.size,customerByName:perf.customerByName.size,todayCached:!!perf.todayCache},storage:{fullDataInLocalStorage:!!localStorage.getItem(DATA_KEY),indexedDB:true},cloud:{ready:cloudState.ready,authenticated:cloudAuthValid(cloudState.authUser)},tab:currentTab}}
-Object.assign(window,{openUpload,openLoanReview,renderLoanReview,handleFile,openSavedDashboard,clearAllData,clearPaid,setLoanKeysPaid,setPrincipalPaid,setPaid,setTodayPaid,setTodayActionDone,setTodayQuickFilter,showMoreToday,scrollTodayToTable,copyTodayAction,copyAmount,syncTodayPaidToLoans,openPaidLog,renderPaidLog,restorePaidItem,clearPaidByMonth,exportPaidLog,openOverdueLedger,renderOverdueLedger,updateOverdueDays,updateOverdueWorkflowStatus,setOverduePaid,applyGlobalCBTDFilter,clearGlobalCBTDFilter,switchTab,scheduleTabRender,copyBirthday,setBirthdayDone,clearBirthdayDoneThisWeek,copyToday,exportToday,exportPrincipal,exportDue7,exportCredit,exportDeposit,exportCustomer,exportRenewal,exportInsurance,exportSummary,renderToday,renderPrincipal,renderDue7,renderCredit,showMoreCredit,resetDepositLimit,showMoreDeposit,renderDeposit,setDepositGroupPaid,toggleDepositGroup,renderCustomer,renderRenewal,renderInsurance,resetInsuranceLimit,showMoreInsurance,showSummaryDetail,addCustomerRow,updateCustomer,deleteCustomer,toggleCustomerContracts,customerRowClick,addRenewalRow,updateRenewal,deleteRenewal,manualSaveAll,saveAll,connectFirebase,cloudSaveNow,cloudPullNow,disconnectFirebase,setSyncCode,cloudLogin,cloudUseOffline,openCloudLogin,cloudLogout,toggleCloudAuth,performanceHealth});
+Object.assign(window,{openUpload,openLoanReview,renderLoanReview,handleFile,openSavedDashboard,clearAllData,clearPaid,setLoanKeysPaid,setPrincipalPaid,setPaid,setTodayPaid,setTodayActionDone,setTodayQuickFilter,showMoreToday,scrollTodayToTable,copyTodayAction,copyAmount,syncTodayPaidToLoans,openPaidLog,renderPaidLog,restorePaidItem,clearPaidByMonth,exportPaidLog,openOverdueLedger,renderOverdueLedger,updateDue7TrackedDays,updateOverdueDays,updateOverdueWorkflowStatus,setOverduePaid,applyGlobalCBTDFilter,clearGlobalCBTDFilter,switchTab,scheduleTabRender,copyBirthday,setBirthdayDone,clearBirthdayDoneThisWeek,copyToday,exportToday,exportPrincipal,exportDue7,exportCredit,exportDeposit,exportCustomer,exportRenewal,exportInsurance,exportSummary,renderToday,renderPrincipal,renderDue7,renderCredit,showMoreCredit,resetDepositLimit,showMoreDeposit,renderDeposit,setDepositGroupPaid,toggleDepositGroup,renderCustomer,renderRenewal,renderInsurance,resetInsuranceLimit,showMoreInsurance,showSummaryDetail,addCustomerRow,updateCustomer,deleteCustomer,toggleCustomerContracts,customerRowClick,addRenewalRow,updateRenewal,deleteRenewal,manualSaveAll,saveAll,connectFirebase,cloudSaveNow,cloudPullNow,disconnectFirebase,setSyncCode,cloudLogin,cloudUseOffline,openCloudLogin,cloudLogout,toggleCloudAuth,performanceHealth});
 function boot(){dateGuardSelfTest();updateHeader();setupDrop();loadDataAsync().then(ok=>{cleanPrincipalSpreadPaidStore(paidStore());if(ok)showDashboard();else setSaveStatus('Chưa có dữ liệu đã lưu. Sếp upload file mới, web sẽ tự lưu lại.'); maybeAutoConnectFirebase();})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else setTimeout(boot,0);
 })();

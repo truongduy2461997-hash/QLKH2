@@ -909,6 +909,13 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 @media(max-width:520px){#panel-qlkh #diagOpen{padding:9px 7px;font-size:11.5px}}
 #diagOpen{flex:none;white-space:nowrap;border:1px solid #93bad5;background:#e9f5ff;color:#123c60;font-size:12px;padding:7px 11px;border-radius:12px;cursor:pointer}
 #diagPanel{background:#f6f9fc;color:#173958;border:0;border-radius:16px;margin:auto;padding:18px;width:min(860px,94vw);max-height:92vh;box-shadow:0 18px 80px #06274655}
+#diagPanel [hidden]{display:none!important}
+#diagPanel button[aria-pressed=true],#diagPanel #ldRun{background:#075c92;color:white;border-color:#075c92}
+#diagPanel button:disabled{opacity:.55;cursor:default}
+#ldPane{font-size:14px;line-height:1.5}
+#ldPane textarea{display:block;background:white;color:#12344f;box-sizing:border-box;border:1px solid #a8bfd0;border-radius:10px;width:100%;font:14px/1.6 monospace;padding:10px;margin:6px 0;resize:vertical}
+#ldOut{height:32vh}
+#ldNote{color:#155778}
 #diagPanel::backdrop{background:#06274788}
 #diagPanel section{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
 #diagPanel strong{font-size:18px;margin-right:auto}
@@ -919,21 +926,31 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
 </style>
 <dialog id="diagPanel" aria-labelledby="diagTitle">
 <section><strong id="diagTitle">Nhật ký hệ thống</strong><button id="diagClose">Đóng</button></section>
-<section><select id="diagDevice" aria-label="Thiết bị"><option value="all">Tất cả thiết bị</option></select>
+<section><button id="logTab" aria-pressed="true" aria-controls="logPane">Hoạt động</button><button id="ldTab" aria-pressed="false" aria-controls="ldPane">Kiểm tra LD</button></section>
+<div id="logPane"><section><select id="diagDevice" aria-label="Thiết bị"><option value="all">Tất cả thiết bị</option></select>
 <select id="diagDays" aria-label="Lịch sử Firebase"><option value="1">Firebase hôm nay</option><option value="7">Firebase 7 ngày</option><option value="30">Firebase 30 ngày</option></select>
 <label><input id="diagErrors" type="checkbox"> Chỉ hiện lỗi</label></section>
 <section><select id="diagName" aria-label="Tên máy này"><option value="">Tự nhận diện máy này</option><option>PC</option><option>Laptop</option><option>iPhone</option><option>iPad</option><option>Android</option></select><div id="diagSync" role="status" style="font-size:13px"></div></section>
 <section><select id="diagRange" aria-label="Khoảng nhật ký"><option value="recent">150 sự kiện gần nhất</option><option value="error">Quanh lỗi gần nhất</option><option value="session">Phiên hiện tại</option><option value="all">Tất cả log đã tải</option></select>
 <button id="diagRefresh">Đồng bộ ngay</button><button id="diagCopy">Sao chép log</button><button id="diagSave">Tải TXT</button></section>
 <textarea id="diagText" readonly spellcheck="false" aria-label="Nội dung nhật ký"></textarea>
-<div id="diagNote" role="status"></div>
+<div id="diagNote" role="status"></div></div>
+<div id="ldPane" hidden>
+<label for="ldList"><b>Mã khách hàng hoặc mã LD</b> · Mỗi dòng một mã. Nhập mã khách hàng để tra tất cả LD trong Excel đang dùng, kể cả khoản đã tích hoặc ngoài 60 ngày.</label>
+<textarea id="ldList" rows="3" placeholder="Mã KH, mã LD hoặc LD… DD/MM/YYYY" autocomplete="off" spellcheck="false" autocapitalize="characters"></textarea>
+<section><button id="ldRun">Đối chiếu Firebase và máy này</button><button id="ldCopy" disabled>Sao chép kết quả</button><button id="ldClear">Xóa ô nhập</button></section>
+<div id="ldNote" role="status"></div>
+<div id="ldMap" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:16vh;overflow:auto;padding:8px 10px;border-left:3px solid #007477;margin:8px 0;background:#e2f4f2"></div>
+<textarea id="ldOut" aria-label="Kết quả kiểm tra LD" placeholder="Kết quả theo thứ tự nhập, không kèm mã LD hoặc tên khách hàng." readonly spellcheck="false"></textarea>
+<small>Chỉ đọc trạng thái trong QLKH. Dấu đã tích không xác nhận giao dịch ngân hàng. Đóng nhật ký sẽ xóa nội dung kiểm tra trên màn hình.</small>
+</div>
 </dialog>
 <script>
 (()=>{
   'use strict';
   const byId=id=>document.getElementById(id);
   const key='qlkh_diagnostics_v1';
-  const version='LN80-sync-20261221.2';
+  const version='LN80-CIF-20261228.2';
   const session=Math.random().toString(36).slice(2,9);
   const modules={main:'Hệ thống',qlkh:'QLKH',chitieu:'Chi tiêu',rate:'Lãi suất',ltv:'LTV',kpisalary:'KPI & Lương',radar:'Lead',tienich:'Tiện ích'};
   const labels=['Tải/đổi file','Lưu dữ liệu','Sổ đã xử lý','Nhật ký hoạt động','Kiểm tra chênh lệch','Rà soát quá hạn','Khôi phục','Xuất Excel','Tải lại','Đồng bộ','Đăng nhập','Đăng xuất','Xóa dữ liệu','Làm mới','Sao chép','Tính','Lưu','Tìm kiếm','Thêm','Sửa','Xóa','Đóng','Hủy','Xác nhận'];
@@ -1009,6 +1026,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
   }
   function attachCloud(next){
     if(bridge===next)return;
+    if(bridge)clearLD();
     bridge=next;
     remoteEvents=[];lastRead=0;retryAfter=0;failures=0;
     if(!next){
@@ -1237,6 +1255,54 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
     byId('diagNote').textContent=(range==='error'&&lastError<0?'Chưa ghi nhận lỗi. Đang hiện các sự kiện gần nhất. ':'')+
       (persisted?'Lưu trên trình duyệt này tối đa 90 ngày hoặc 1.200 sự kiện.':'Bộ nhớ trình duyệt đầy hoặc bị chặn. Hãy sao chép trước khi đóng trang.');
   }
+  let ldRequest=0;
+  const ldMsg=t=>byId('ldNote').textContent=t;
+  function clearLD(erase=true){
+    ldRequest++;
+    if(erase)byId('ldList').value='';
+    byId('ldOut').value='';
+    byId('ldMap').textContent='';byId('ldMap').hidden=true;
+    byId('ldCopy').disabled=true;
+    byId('ldRun').disabled=false;
+    ldMsg('');
+  }
+  function tabLD(ld){
+    byId('logPane').hidden=ld;byId('ldPane').hidden=!ld;
+    byId('logTab').setAttribute?.('aria-pressed',String(!ld));
+    byId('ldTab').setAttribute?.('aria-pressed',String(ld));
+  }
+  byId('logTab').onclick=()=>tabLD(false);
+  byId('ldTab').onclick=()=>tabLD(true);
+  byId('ldList').oninput=()=>clearLD(false);
+  byId('ldClear').onclick=()=>clearLD();
+  byId('diagPanel').onclose=()=>{clearLD();tabLD(false)};
+  byId('ldRun').onclick=async()=>{
+    clearLD(false);
+    const owner=bridge,id=ldRequest;
+    if(!owner?.checkLD)return ldMsg('Hãy đăng nhập Firebase trong QLKH và đợi kết nối hoàn tất.');
+    byId('ldRun').disabled=true;
+    ldMsg('Đang đọc trạng thái trực tiếp từ Firebase…');
+    try{
+      let mapping='';
+      const report=await owner.checkLD(byId('ldList').value,value=>{mapping=value});
+      if(id!==ldRequest||bridge!==owner)return;
+      byId('ldMap').textContent=mapping;byId('ldMap').hidden=!mapping;
+      byId('ldOut').value=report;
+      byId('ldCopy').disabled=false;
+      ldMsg('Danh sách mã LD bên dưới chỉ hiện trên máy, không kèm trong bản sao chép.');
+    }catch(e){
+      if(id!==ldRequest)return;
+      ldMsg(e.code==='ld-empty'?'Không tìm thấy LD cho mã khách hàng trong Excel đang dùng. Kiểm tra mã và file đã nhập.':e.code==='ld-input'?'Dòng '+e.line+': nhập mã khách hàng dạng số hoặc mã LD, có thể kèm ngày DD/MM/YYYY.':
+        e.code==='ld-date'?'Dòng '+e.line+': không xác định được một ngày trả gốc duy nhất. Nhập thêm ngày DD/MM/YYYY.':
+        e.code==='permission-denied'?'Firebase từ chối quyền đọc.':'Chưa đọc được đầy đủ trạng thái Firebase. Kiểm tra kết nối và đăng nhập rồi thử lại.');
+    }finally{if(id===ldRequest)byId('ldRun').disabled=false}
+  };
+  byId('ldCopy').onclick=async()=>{
+    const box=byId('ldOut');
+    if(!box.value)return;
+    try{await navigator.clipboard.writeText(box.value);ldMsg('Đã sao chép kết quả ẩn danh.')}
+    catch{box.focus();box.select();ldMsg('Đã chọn kết quả. Hãy dùng lệnh Sao chép.')}
+  };
   function open(){
     const dialog=byId('diagPanel');
     if(!dialog.open)dialog.showModal();
@@ -1774,13 +1840,13 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,san
         frameId: "qlkhFrame",
         statusId: "qlkhStatus",
         chunks: null,
-        src: "./modules/qlkh.v1000.data.js?build=52da2d25391f",
-        fallbackSrc: "./modules/qlkh.data.js?build=52da2d25391f",
+        src: "./modules/qlkh.v1000.data.js?build=c087aecc32ff",
+        fallbackSrc: "./modules/qlkh.data.js?build=c087aecc32ff",
         globalName: "QLKH_CHUNKS",
         loaded: false,
         loading: null,
         label: "QLKH",
-        rawBytes: 480408
+        rawBytes: 489995
       },
       chitieu: {
         frameId: "chitieuFrame",
